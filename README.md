@@ -3,6 +3,13 @@
 One pop-up window that searches your files, your own notes and your clipboard history together.
 Files are indexed in the background, so search results appear in milliseconds.
 
+## New in 0.1.4
+
+- **Week number:** a small W51-style badge at the right of the bottom bar, next to the indexed time. Hover it for the dates of the week. It follows "Week starts on" (Monday gives ISO weeks). Switch it off in Settings, Appearance.
+- **Picked folders:** the **▴ Folders** button at the left of the bottom bar (or Ctrl + G) lists folders you pick yourself. A click opens the folder in Explorer, or in your default file manager. Add one by right-clicking a result, by pressing Ctrl + D on a result (a file adds its folder), or in Settings, on the new Picked folders tab, where you can also name, reorder and remove them. Z:, Y: and `\\server\share` paths work. If a drive is not connected, the finder says so.
+- **Folders in search results:** typing a word or a pattern now also shows folders whose own name matches, as their own rows with a folder icon, above the files in each column (3 at most until you expand the column). Enter opens the folder in Explorer, Ctrl + Enter shows it in its parent folder. Folders are added on the next scan of each drive; tray, Scan now, does it straight away. Switch it off, or change the number of folder rows, in Settings, Search and dates.
+- Right-click on any result opens a small menu with its actions.
+
 ## New in 0.1.3
 
 - Apple-style look: softer grey surfaces, a 16 px rounded window, a blue Send button and matching gear button, pill-shaped filter buttons, rounded selection, tinted file-type badges, round column dots and column titles in normal case.
@@ -43,11 +50,14 @@ Open with the ⚙ button, Ctrl+, or the tray menu. Folders and schedules, which 
 | Up, Down, PgUp, PgDn, Home, End | move through results |
 | Tab, Shift + Tab | next or previous column (when a column is expanded, it opens that column) |
 | Ctrl + 1, 2, 3 | go to Local, Network, Notes |
-| Enter | open the file, or copy the note |
+| Enter | open the file, open a folder in Explorer, or copy the note |
 | Ctrl + Enter | open the folder |
 | Ctrl + E | show the file in Explorer |
 | Ctrl + C | copy the path (copy the note when a note is selected) |
 | Ctrl + H | show versions and similar files |
+| Ctrl + D | pick (or unpick) the selected folder, or the folder of the selected file |
+| Ctrl + G | open the list of picked folders |
+| Right-click | actions for that result, including picking its folder |
 | Ctrl + S | save what you typed as a note (the Send button) |
 | Ctrl + P | keep a clipboard item forever |
 | Ctrl + R | show or hide a secret |

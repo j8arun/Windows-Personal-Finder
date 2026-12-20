@@ -82,5 +82,9 @@
       "LastPass.exe"
     ]
   },
-  "secret_clipboard_seconds": 20
+  "secret_clipboard_seconds": 20,
+  "show_week_badge": true,
+  "index_folders": true,
+  "folder_rows": 3,
+  "picked_folders": []
 }

@@ -3,6 +3,7 @@
   WIP*.pptx       * any characters, ? one character, matched on the whole file name
   "two words"     an exact phrase
   ext:pptx        file type
+Folders whose own name matches the words or a wildcard are found too (search_folders).
   wk:50 m:nov q3 h1 2026 d:today   date filters (see daterange.py)"""
 import json
 import os
@@ -114,7 +115,7 @@ def search_files(conn, q: Query, cfg: dict, type_filter: str = "", recent_only: 
     2. Only common words: walk the files newest first and stop once enough have matched."""
     row = conn.execute("SELECT value FROM meta WHERE key='trigram'").fetchone()
     trigram = bool(row) and row[0] == "1"
-    where, args = ["f.deleted=0"], []
+    where, args = ["f.deleted=0", "f.kind='file'"], []
 
     driver = None
     cands = {}
@@ -181,6 +182,65 @@ def search_files(conn, q: Query, cfg: dict, type_filter: str = "", recent_only: 
     return [dict(r) for r in conn.execute(sql, args)]
 
 
+def folders_wanted(q: Query, cfg: dict, type_filter: str = "", recent_only: bool = False) -> bool:
+    """Folders show only for a typed word or wildcard, never in the plain recent list or a file-type filter."""
+    if not cfg.get("index_folders", True) or recent_only or type_filter or q.exts:
+        return False
+    return bool(q.words or q.patterns)
+
+
+def search_folders(conn, q: Query, cfg: dict, type_filter: str = "", recent_only: bool = False, limit: int = 60):
+    """Folders whose own name holds every word (or matches every wildcard). Best name matches first:
+    the exact name, then names that start with the words, then the rest, newest first within each."""
+    if not folders_wanted(q, cfg, type_filter, recent_only):
+        return []
+    where, args = ["f.kind='folder'", "f.deleted=0"], []
+    row = conn.execute("SELECT value FROM meta WHERE key='trigram'").fetchone()
+    trigram = bool(row) and row[0] == "1"
+    hint = "INDEXED BY files_kind"
+    driver = None
+    for w in q.words:  # a rare word: let the trigram name index pick the candidates
+        if trigram and len(w) >= 3:
+            ids = {r[0] for r in conn.execute("SELECT rowid FROM name_idx WHERE name_idx MATCH ? LIMIT ?", ("name : " + _fts_phrase(w), CAP + 1))}
+            if len(ids) <= CAP:
+                driver = ids if driver is None else (driver & ids)
+    if driver is not None:
+        if not driver:
+            return []
+        where.append("f.id IN (SELECT value FROM json_each(?))")
+        args.append(json.dumps(sorted(driver)))
+        hint = ""
+    for w in q.words:
+        where.append("f.name LIKE ? ESCAPE '\\'")
+        args.append(f"%{_like_escape(w)}%")
+    for pat in q.patterns:
+        if "\\" in pat or "/" in pat:
+            where.append("f.path LIKE ? ESCAPE '\\'")
+            args.append(wildcard_to_like(pat.replace("/", os.sep).replace("\\", os.sep)))
+        else:
+            where.append("f.name LIKE ? ESCAPE '\\'")
+            args.append(wildcard_to_like(pat))
+    if q.date:
+        where.append("f.mtime >= ? AND f.mtime < ?")
+        args += [q.date[0], q.date[1]]
+    sql = f"SELECT f.* FROM files f {hint} WHERE {' AND '.join(where)} ORDER BY f.mtime DESC LIMIT ?"
+    args.append(limit * 20)
+    rows = [dict(r) for r in conn.execute(sql, args)]
+    joined = " ".join(q.words).lower()
+
+    def rank(r):
+        name = r["name"].lower()
+        if joined and name == joined:
+            return 0
+        if joined and name.startswith(joined):
+            return 1
+        if q.words and name.startswith(q.words[0].lower()):
+            return 2
+        return 3
+    rows.sort(key=lambda r: (rank(r), -(max(r["mtime"] or 0, r.get("last_opened") or 0))))
+    return rows[:limit]
+
+
 def group_versions(rows, cross_folders: bool = False):
     """Keep the newest file of each family, count the others as older."""
     groups = {}
@@ -205,6 +265,11 @@ def group_versions(rows, cross_folders: bool = False):
         out.append(e)
     out.sort(key=lambda e: max(e["mtime"] or 0, e.get("last_opened") or 0), reverse=True)
     return out
+
+
+def merge_folders(folders, entries):
+    """Folder rows first, then files, in each column."""
+    return list(folders) + list(entries)
 
 
 def split_columns(entries):

@@ -150,11 +150,13 @@ def run_worker() -> int:
 
     def refresh_status():
         try:
-            n = conn.execute("SELECT COUNT(*) FROM files WHERE deleted=0").fetchone()[0]
+            n = conn.execute("SELECT COUNT(*) FROM files WHERE deleted=0 AND kind='file'").fetchone()[0]
+            nd = conn.execute("SELECT COUNT(*) FROM files WHERE deleted=0 AND kind='folder'").fetchone()[0]
             lasts = [float(db.get_meta(conn, "last_scan:" + f["path"], 0) or 0) for f in cfg["folders"] if f.get("enabled", True)]
             last = max(lasts) if lasts else 0
             when = dt.datetime.fromtimestamp(last).strftime("%d %b %H:%M") if last else "never"
-            window.set_index_status(f"{n:,} files indexed · last scan {when}")
+            what = f"{n:,} files" + (f", {nd:,} folders" if nd else "")
+            window.set_index_status(f"{what} indexed · last scan {when}")
         except Exception:
             log.exception("status refresh failed")
 
@@ -200,8 +202,10 @@ def run_worker() -> int:
     menu.addSeparator()
     def open_settings_dialog():
         from . import settings_ui
+        tab = window.settings_tab
+        window.settings_tab = None
         window.hide()
-        settings_ui.open_settings(cfg, lambda: (scanner.stop(), app.exit(RESTART_CODE)))
+        settings_ui.open_settings(cfg, lambda: (scanner.stop(), app.exit(RESTART_CODE)), tab=tab)
     window.settings_requested.connect(open_settings_dialog)
     menu.addAction("Settings…", open_settings_dialog)
     menu.addAction("Open settings file (advanced)", lambda: winutil.open_path(str(config.CONFIG_PATH)))

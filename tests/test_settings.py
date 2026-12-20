@@ -61,3 +61,23 @@ def test_bad_schedule_and_no_columns_refused(qapp, tmp_path):
 def test_font_default_calibri(qapp, tmp_path):
     d, p = make(tmp_path)
     assert config.load_config(p)["font"] == "Calibri"
+
+
+def test_picked_folders_and_new_options_round_trip(qapp, tmp_path):
+    d, p = make(tmp_path, {"picked_folders": [{"path": "Z:\\Production\\WIP", "name": "WIP"}]})
+    assert d.picked.rowCount() == 1 and d.picked.item(0, 1).text() == "Z:\\Production\\WIP"
+    d._pick_row("Y:/Quality/Audits/", "")
+    d._pick_row("z:\\production\\wip", "duplicate")  # same folder again is dropped
+    d._pick_row("", "")  # empty row is ignored
+    d.picked.setCurrentCell(1, 1); d._pick_move(-1)
+    d.week_badge.setChecked(False); d.index_folders.setChecked(False); d.folder_rows.setValue(5)
+    d._save()
+    out = json.loads(p.read_text())
+    assert out["picked_folders"] == [{"path": "Y:\\Quality\\Audits", "name": ""}, {"path": "Z:\\Production\\WIP", "name": "WIP"}]
+    assert out["show_week_badge"] is False and out["index_folders"] is False and out["folder_rows"] == 5
+
+
+def test_opens_on_named_tab(qapp, tmp_path):
+    p = tmp_path / "config.json"; p.write_text("{}")
+    d = SettingsDialog(config.load_config(p), p, tab="Picked folders")
+    assert d.tabs.tabText(d.tabs.currentIndex()) == "Picked folders"

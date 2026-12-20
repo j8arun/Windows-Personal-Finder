@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS files(
   family TEXT,
   last_opened REAL DEFAULT 0,
   recent REAL DEFAULT 0,
-  deleted INTEGER DEFAULT 0
+  deleted INTEGER DEFAULT 0,
+  kind TEXT DEFAULT 'file'       -- file | folder
 );
 CREATE INDEX IF NOT EXISTS files_mtime ON files(mtime);
 CREATE INDEX IF NOT EXISTS files_recent ON files(recent);
@@ -66,6 +67,10 @@ def connect(path: str) -> sqlite3.Connection:
 def init_index(conn: sqlite3.Connection) -> bool:
     """Create tables. Returns True if the fast trigram name index is available."""
     conn.executescript(INDEX_SCHEMA)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(files)")}
+    if "kind" not in cols:  # index.db made by 0.1.3 or older: every row there is a file
+        conn.execute("ALTER TABLE files ADD COLUMN kind TEXT DEFAULT 'file'")
+    conn.execute("CREATE INDEX IF NOT EXISTS files_kind ON files(kind, deleted, mtime)")
     trigram = True
     try:
         conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS name_idx USING fts5(name, folder, tokenize='trigram')")

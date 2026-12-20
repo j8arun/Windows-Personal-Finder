@@ -194,3 +194,106 @@ def test_hidden_column_is_skipped(qapp, tmp_path):
     w.step_col(1); assert w.cur == 2
     w.step_col(1); assert w.cur in (0, 2) and w.cur != 1
     w.hide()
+
+
+# ---- 0.1.4: folders in results, picked folders, week badge
+def test_folder_rows_show_first_and_open(qapp, win, monkeypatch):
+    opened = []
+    monkeypatch.setattr("filefinder.winutil.open_path", lambda p: opened.append(p))
+    type_text(win, "reports"); wait(qapp, win)
+    first = win.cols[0].list.item(0).data(Qt.UserRole)
+    assert first["type"] == "folder" and first["name"] == "Reports"
+    assert win.btns["open"].text().startswith("Open in Explorer") and not win.btns["versions"].isVisibleTo(win)
+    QTest.keyClick(win.edit, Qt.Key_Return)
+    assert opened == [first["path"]] and not win.isVisible()
+
+
+def test_recent_list_has_no_folders(qapp, win):
+    assert all(win.cols[0].list.item(i).data(Qt.UserRole)["type"] != "folder" for i in range(win.cols[0].list.count()))
+
+
+def test_folder_rows_capped(qapp, tmp_path):
+    cfg = config.load_config(tmp_path / "config.json")
+    cfg["index_db"] = str(tmp_path / "i.db"); cfg["notes_db"] = str(tmp_path / "n.db")
+    cfg["file_types"] = [".txt"]; cfg["exclude"] = []
+    local = tmp_path / "F"
+    for i in range(6):
+        (local / f"WIP {i}").mkdir(parents=True)
+        (local / f"WIP {i}" / f"wip_{i}.txt").write_text("x")
+    cfg["folders"] = [{"path": str(local), "source": "local", "read_text": False}]
+    conn = db.connect(cfg["index_db"]); db.init_index(conn)
+    indexer.scan_root(conn, cfg["folders"][0], cfg)
+    notes = NotesStore(cfg["notes_db"], cfg)
+    w = FinderWindow(cfg, conn, notes, ClipboardWatcher(notes, cfg))
+    w.show_finder(); QTest.keyClicks(w.edit, "wip"); wait(qapp, w)
+    kinds = [w.cols[0].list.item(i).data(Qt.UserRole)["type"] for i in range(w.cols[0].list.count())]
+    assert kinds[:3] == ["folder"] * 3 and kinds.count("folder") == 3 and kinds[-1] == "more"
+    w.expand(0)
+    kinds = [w.cols[0].list.item(i).data(Qt.UserRole)["type"] for i in range(w.cols[0].list.count())]
+    assert kinds.count("folder") == 6 and kinds.count("file") == 6
+    w.hide()
+
+
+def test_pick_folder_with_ctrl_d_and_open_from_list(qapp, win, monkeypatch):
+    import json
+    opened = []
+    monkeypatch.setattr("filefinder.winutil.open_path", lambda p: opened.append(p))
+    type_text(win, "WIP_Summary"); wait(qapp, win)
+    win.set_col(1)
+    e = win.entry()
+    assert e["type"] == "file"
+    QTest.keyClick(win.edit, Qt.Key_D, Qt.ControlModifier)
+    saved = json.loads((Path(win.cfg["_dir"]) / "config.json").read_text())["picked_folders"]
+    assert [f["path"] for f in saved] == [e["folder"]] and win.is_picked(e["folder"])
+    assert win.btns["pick"].text().startswith("Unpick")
+    m = win.build_picked_menu()
+    folder_actions = [a for a in m.actions() if a.toolTip() == e["folder"]]
+    assert len(folder_actions) == 1 and folder_actions[0].text().startswith("Production\t")
+    folder_actions[0].trigger()
+    assert opened == [e["folder"]]
+    win.show_finder(); wait(qapp, win)
+    type_text(win, "WIP_Summary"); wait(qapp, win); win.set_col(1)
+    QTest.keyClick(win.edit, Qt.Key_D, Qt.ControlModifier)
+    assert json.loads((Path(win.cfg["_dir"]) / "config.json").read_text())["picked_folders"] == []
+
+
+def test_picked_menu_empty_and_network_paths(qapp, win):
+    win.cfg["picked_folders"] = []
+    texts = [a.text() for a in win.build_picked_menu().actions()]
+    assert "No picked folders yet" in texts and "Manage picked folders…" in texts
+    win.cfg["picked_folders"] = [{"path": "Z:/Production/WIP/", "name": "WIP share"}, "\\\\server\\share"]
+    items = win.picked()
+    assert [f["path"] for f in items] == ["Z:\\Production\\WIP", "\\\\server\\share"]
+    texts = [a.text().split("\t")[0] for a in win.build_picked_menu().actions()]
+    assert "WIP share" in texts and "share" in texts
+    assert win._is_network("\\\\server\\share")
+
+
+def test_picked_settings_request(qapp, win):
+    got = []
+    win.settings_requested.connect(lambda: got.append(win.settings_tab))
+    win.open_picked_settings()
+    assert got == ["Picked folders"]
+
+
+def test_week_badge(qapp, win):
+    import re as _re
+    assert _re.fullmatch(r"W\d{1,2}", win.week.text()) and win.week.isVisibleTo(win)
+    assert "to" in win.week.toolTip()
+
+
+def test_right_click_menu_on_folder(qapp, win, monkeypatch):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QMenu
+    type_text(win, "reports"); wait(qapp, win)
+    c = win.cols[0]
+    seen = []
+
+    def grab():
+        m = QApplication.activePopupWidget()
+        if isinstance(m, QMenu):
+            seen.extend(a.text().split("\t")[0] for a in m.actions() if a.text())
+            m.close()
+    QTimer.singleShot(150, grab)
+    win._context_menu(c, c.list.visualItemRect(c.list.item(0)).center())
+    assert "Open in Explorer" in seen and any(t.startswith("Add this folder to picked folders") for t in seen)

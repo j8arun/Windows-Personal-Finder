@@ -94,7 +94,7 @@ def test_missing_drive_keeps_files(env):
     indexer.scan_root(conn, rc, cfg)
     bad = dict(rc, path=str(root) + "_gone")
     assert indexer.scan_root(conn, bad, cfg)["skipped"]
-    assert conn.execute("SELECT COUNT(*) FROM files WHERE deleted=0").fetchone()[0] == 5
+    assert conn.execute("SELECT COUNT(*) FROM files WHERE deleted=0 AND kind='file'").fetchone()[0] == 5
 
 
 def test_search_words_body_wildcards(env):
@@ -258,3 +258,84 @@ def test_works_without_trigram(env):
     assert names("downtime") == ["Downtime_Log.xlsx", "WIP_Report_Line3_Dec.pptx"]
     assert names("WIP*.pptx") == ["WIP_Report_Line3_Dec.pptx", "WIP_Report_Line3_Dec_v2.pptx"]
     assert names("compressor") == ["Downtime_Log.xlsx"]
+
+
+# ---- folders in results (0.1.4)
+def test_folders_are_indexed_and_found(env):
+    cfg, conn, rc, root = env
+    st = indexer.scan_root(conn, rc, cfg)
+    dirs = {r["name"] for r in conn.execute("SELECT name FROM files WHERE kind='folder' AND deleted=0")}
+    assert dirs == {"Reports", "Line3", "Line2", "Notes"}  # Temp is excluded
+    assert st["folders_new"] == 4 and st["new"] == 5
+    assert conn.execute("SELECT COUNT(*) FROM versions").fetchone()[0] == 5  # folders get no versions
+    folders = lambda t, **kw: [r["name"] for r in search.search_folders(conn, search.parse_query(t, cfg), cfg, **kw)]
+    assert folders("line3") == ["Line3"]
+    assert folders("line") == ["Line3", "Line2"] or folders("line") == ["Line2", "Line3"]
+    assert folders("rep*") == ["Reports"]
+    assert folders("") == []  # the recent list shows files only
+    assert folders("line3", recent_only=True) == [] and folders("line3", type_filter="ppt") == []
+    assert folders("line3 ext:pptx") == []
+    # file search stays files only, and a folder never matches through its parent path
+    assert all(r["kind"] == "file" for r in search.search_files(conn, search.parse_query("line3", cfg), cfg))
+    assert folders("reports") == ["Reports"]
+
+
+def test_exact_folder_name_ranks_first(env):
+    cfg, conn, rc, root = env
+    (root / "Old WIP archive").mkdir()
+    (root / "WIP").mkdir()
+    (root / "WIP plans").mkdir()
+    indexer.scan_root(conn, rc, cfg)
+    names = [r["name"] for r in search.search_folders(conn, search.parse_query("wip", cfg), cfg)]
+    assert names[0] == "WIP" and names[1] == "WIP plans" and names[2] == "Old WIP archive"
+
+
+def test_folder_removed_and_switched_off(env):
+    cfg, conn, rc, root = env
+    indexer.scan_root(conn, rc, cfg)
+    (root / "Notes" / "notes_kepware.txt").unlink()
+    (root / "Notes").rmdir()
+    st = indexer.scan_root(conn, rc, cfg)
+    assert st["folders_removed"] == 1 and st["removed"] == 1
+    assert search.search_folders(conn, search.parse_query("notes", cfg), cfg) == []
+    (root / "Notes").mkdir()
+    indexer.scan_root(conn, rc, cfg)
+    assert [r["name"] for r in search.search_folders(conn, search.parse_query("notes", cfg), cfg)] == ["Notes"]
+    cfg["index_folders"] = False
+    indexer.scan_root(conn, rc, cfg)
+    assert conn.execute("SELECT COUNT(*) FROM files WHERE kind='folder' AND deleted=0").fetchone()[0] == 0
+    assert search.search_folders(conn, search.parse_query("line3", cfg), cfg) == []
+    assert conn.execute("SELECT COUNT(*) FROM files WHERE kind='file' AND deleted=0").fetchone()[0] == 4  # one file was deleted above
+
+
+def test_old_index_gets_kind_column(tmp_path):
+    import sqlite3
+    p = str(tmp_path / "old.db")
+    c = sqlite3.connect(p)
+    c.execute("CREATE TABLE files(id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, name TEXT NOT NULL, ext TEXT, folder TEXT, root TEXT, "
+              "source TEXT, size INTEGER, mtime REAL, hash TEXT, version INTEGER DEFAULT 1, family TEXT, last_opened REAL DEFAULT 0, "
+              "recent REAL DEFAULT 0, deleted INTEGER DEFAULT 0)")
+    c.execute("INSERT INTO files(path,name,ext,folder,root,source,size,mtime) VALUES('F:\\a.txt','a.txt','.txt','F:\\','F:\\','local',1,1)")
+    c.commit(); c.close()
+    conn = db.connect(p); db.init_index(conn)
+    assert conn.execute("SELECT kind FROM files").fetchone()[0] == "file"
+
+
+def test_update_user_file_and_norm(tmp_path):
+    p = tmp_path / "config.json"
+    p.write_text('{"my_extra": 1, "clipboard": {"keep_days": 9}}', encoding="utf-8")
+    config.update_user_file({"picked_folders": [{"path": "Z:\\WIP", "name": ""}], "clipboard": {"enabled": False}}, p)
+    import json
+    out = json.loads(p.read_text())
+    assert out["my_extra"] == 1 and out["clipboard"] == {"keep_days": 9, "enabled": False}
+    assert out["picked_folders"][0]["path"] == "Z:\\WIP"
+    assert config.norm_folder("Z:/Prod/WIP/") == "Z:\\Prod\\WIP"
+    assert config.norm_folder("y:") == "y:\\" and config.norm_folder("\\\\srv\\share\\") == "\\\\srv\\share"
+    assert config.load_config(p)["show_week_badge"] is True
+
+
+def test_week_label():
+    from filefinder.ui import week_label  # needs PySide6 only for the import
+    text, tip = week_label({"week_starts_on": "monday"}, dt.date(2026, 12, 20))
+    assert text == "W51" and tip == "ISO week 51: 14 Dec to 20 Dec 2026"
+    assert week_label({"week_starts_on": "monday"}, dt.date(2027, 1, 1))[0] == "W53"

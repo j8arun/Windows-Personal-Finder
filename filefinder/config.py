@@ -53,6 +53,10 @@ DEFAULTS = {
         "skip_apps": ["KeePass.exe", "KeePassXC.exe", "1Password.exe", "Bitwarden.exe", "LastPass.exe"],
     },
     "secret_clipboard_seconds": 20,
+    "show_week_badge": True,
+    "index_folders": True,
+    "folder_rows": 3,
+    "picked_folders": [],
 }
 
 
@@ -100,6 +104,45 @@ def _finish(cfg: dict, base: Path) -> dict:
         cfg[key] = str(p if p.is_absolute() else base / p)
     cfg["file_types"] = [t.lower() if t.startswith(".") else "." + t.lower() for t in cfg["file_types"]]
     return cfg
+
+
+def update_user_file(updates: dict, path: Path = None) -> None:
+    """Write some keys into config.json, keeping every other key the user has.
+    Dict values are merged one level deep (so "clipboard" keeps its other keys)."""
+    path = Path(path) if path else CONFIG_PATH
+    try:
+        user = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(user, dict):
+            user = {}
+    except (OSError, ValueError):
+        user = {}
+    for k, v in updates.items():
+        if isinstance(v, dict) and isinstance(user.get(k), dict) and k != "window" and k != "columns":
+            user[k].update(v)
+        else:
+            user[k] = v
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(user, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def config_path_of(cfg: dict) -> Path:
+    """config.json that belongs to a loaded cfg."""
+    return Path(cfg.get("_dir") or APP_DIR) / "config.json"
+
+
+def norm_folder(path: str) -> str:
+    """Tidy a folder path typed or picked by the user: Windows slashes, no trailing slash except on a drive root."""
+    p = (path or "").strip().strip('"')
+    if not p:
+        return ""
+    if ":" in p[:3] or p.startswith(("\\\\", "//")):
+        p = p.replace("/", "\\")
+        if len(p) > 3 and p.endswith("\\"):
+            p = p.rstrip("\\")
+        if len(p) == 2 and p[1] == ":":
+            p += "\\"
+    return p
 
 
 def setup_logging(base: Path = None) -> None:

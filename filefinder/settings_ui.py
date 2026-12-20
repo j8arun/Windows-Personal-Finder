@@ -38,7 +38,7 @@ def lines(text: str) -> list:
 class SettingsDialog(QDialog):
     saved = Signal()
 
-    def __init__(self, cfg: dict, path: Path = None, parent=None):
+    def __init__(self, cfg: dict, path: Path = None, parent=None, tab: str = None):
         super().__init__(parent)
         self.cfg = cfg
         self.path = Path(path) if path else config.CONFIG_PATH
@@ -50,6 +50,7 @@ class SettingsDialog(QDialog):
         self.tabs = QTabWidget()
         root.addWidget(self.tabs, 1)
         self._tab_folders()
+        self._tab_picked()
         self._tab_look()
         self._tab_search()
         self._tab_clip()
@@ -64,6 +65,13 @@ class SettingsDialog(QDialog):
             row.addWidget(b)
         root.addLayout(row)
         self._load(cfg)
+        if tab:
+            self.show_tab(tab)
+
+    def show_tab(self, title: str):
+        for i in range(self.tabs.count()):
+            if self.tabs.tabText(i) == title:
+                self.tabs.setCurrentIndex(i)
 
     # ---- look
     def _style(self):
@@ -176,6 +184,74 @@ class SettingsDialog(QDialog):
             })
         return out
 
+    # ---- picked folders
+    def _tab_picked(self):
+        lay = self._page("Picked folders")
+        lay.addWidget(self._hint("Folders you open often. The ▴ Folders button in the bottom bar of the finder lists them "
+                                 "(Ctrl+G), and a click opens the folder in Explorer. You can also right-click a result, or press Ctrl+D, "
+                                 "to add its folder. Network folders on Z: and Y: and \\\\server\\share paths work too."))
+        self.picked = QTableWidget(0, 2)
+        self.picked.setHorizontalHeaderLabels(["Name (optional)", "Folder"])
+        self.picked.verticalHeader().setVisible(False)
+        self.picked.setSelectionBehavior(QAbstractItemView.SelectRows)
+        ph = self.picked.horizontalHeader()
+        ph.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        ph.setSectionResizeMode(1, QHeaderView.Stretch)
+        lay.addWidget(self.picked, 1)
+        row = QHBoxLayout()
+        add = QPushButton("Add folder…"); add.clicked.connect(self._pick_browse)
+        typed = QPushButton("Type a path"); typed.clicked.connect(self._pick_typed)
+        rem = QPushButton("Remove selected"); rem.clicked.connect(self._pick_remove)
+        up = QPushButton("Move up"); up.clicked.connect(lambda: self._pick_move(-1))
+        down = QPushButton("Move down"); down.clicked.connect(lambda: self._pick_move(1))
+        for b in (add, typed, rem):
+            row.addWidget(b)
+        row.addStretch(1)
+        row.addWidget(up); row.addWidget(down)
+        lay.addLayout(row)
+
+    def _pick_row(self, path="", name=""):
+        r = self.picked.rowCount(); self.picked.insertRow(r)
+        self.picked.setItem(r, 0, QTableWidgetItem(name))
+        self.picked.setItem(r, 1, QTableWidgetItem(path))
+        self.picked.setRowHeight(r, 34)
+        return r
+
+    def _pick_browse(self):
+        d = QFileDialog.getExistingDirectory(self, "Choose a folder to pick")
+        if d:
+            self._pick_row(config.norm_folder(d))
+
+    def _pick_typed(self):
+        r = self._pick_row("")
+        self.picked.setCurrentCell(r, 1)
+        self.picked.editItem(self.picked.item(r, 1))
+
+    def _pick_remove(self):
+        for r in sorted({i.row() for i in self.picked.selectedIndexes()}, reverse=True):
+            self.picked.removeRow(r)
+
+    def _pick_move(self, d):
+        r = self.picked.currentRow()
+        n = r + d
+        if r < 0 or not (0 <= n < self.picked.rowCount()):
+            return
+        vals = [[self.picked.item(x, c).text() if self.picked.item(x, c) else "" for c in (0, 1)] for x in (r, n)]
+        for x, (name, path) in zip((n, r), vals):
+            self.picked.setItem(x, 0, QTableWidgetItem(name)); self.picked.setItem(x, 1, QTableWidgetItem(path))
+        self.picked.setCurrentCell(n, 1)
+
+    def _picked_out(self):
+        out, seen = [], set()
+        for r in range(self.picked.rowCount()):
+            path = config.norm_folder(self.picked.item(r, 1).text() if self.picked.item(r, 1) else "")
+            name = (self.picked.item(r, 0).text() if self.picked.item(r, 0) else "").strip()
+            if not path or path.lower() in seen:
+                continue
+            seen.add(path.lower())
+            out.append({"path": path, "name": name})
+        return out
+
     # ---- appearance
     def _tab_look(self):
         lay = self._page("Appearance")
@@ -200,6 +276,8 @@ class SettingsDialog(QDialog):
         self.win_h = QSpinBox(); self.win_h.setRange(360, 2000); self.win_h.setSuffix(" px")
         sz = QHBoxLayout(); sz.addWidget(self.win_w); sz.addWidget(QLabel("by")); sz.addWidget(self.win_h); sz.addStretch(1)
         form.addRow("Window size", sz)
+        self.week_badge = QCheckBox("Show the week number (like W51) in the bottom bar")
+        form.addRow("Week number", self.week_badge)
         lay.addLayout(form)
         lay.addWidget(self._hint("Turn a column off to hide it; the others share the space. At least one column stays on."))
         lay.addStretch(1)
@@ -214,7 +292,13 @@ class SettingsDialog(QDialog):
         form.addRow("Week starts on", self.week_start)
         self.group = QCheckBox("Treat the same file name in different folders as one family")
         form.addRow("Versions", self.group)
+        self.index_folders = QCheckBox("Show matching folders in search results")
+        form.addRow("Folders", self.index_folders)
+        self.folder_rows = QSpinBox(); self.folder_rows.setRange(0, 20)
+        form.addRow("Folder rows above the files", self.folder_rows)
         lay.addLayout(form)
+        lay.addWidget(self._hint("Folders are added to the index on the next scan of each drive (tray > Scan now does it straight away). "
+                                 "They show when you type a word or a pattern, not in the Recent list."))
         lay.addWidget(QLabel("File types to index (comma separated)"))
         self.types = QLineEdit(); lay.addWidget(self.types)
         lay.addWidget(QLabel("Never index (one pattern per line)"))
@@ -258,6 +342,14 @@ class SettingsDialog(QDialog):
         self.table.setRowCount(0)
         for f in c["folders"]:
             self._add_row(f.get("path", ""), f.get("source", "local"), f.get("schedule", "daily 19:15"), f.get("read_text", True), f.get("enabled", True))
+        self.picked.setRowCount(0)
+        for f in c.get("picked_folders", []) or []:
+            if isinstance(f, str):
+                f = {"path": f}
+            self._pick_row(f.get("path", ""), f.get("name", ""))
+        self.week_badge.setChecked(bool(c.get("show_week_badge", True)))
+        self.index_folders.setChecked(bool(c.get("index_folders", True)))
+        self.folder_rows.setValue(int(c.get("folder_rows", 3)))
         cols = c.get("columns", {})
         self.col_local.setChecked(cols.get("local", True)); self.col_net.setChecked(cols.get("network", True)); self.col_notes.setChecked(cols.get("notes", True))
         self.theme.setCurrentText(str(c.get("theme", "auto")))
@@ -321,6 +413,10 @@ class SettingsDialog(QDialog):
             "hotkey": self.hotkey.text().strip(),
             "hotkey_fallback": self.hotkey2.text().strip(),
             "mouse_trigger": "ctrl+middle" if self.mouse.currentText() == "ctrl+middle" else "",
+            "picked_folders": self._picked_out(),
+            "show_week_badge": self.week_badge.isChecked(),
+            "index_folders": self.index_folders.isChecked(),
+            "folder_rows": self.folder_rows.value(),
         }
 
     def _save(self):
@@ -328,17 +424,8 @@ class SettingsDialog(QDialog):
             new = self.collect()
         except ValueError as e:
             self.msg.setText(str(e)); return
-        user = read_user_file(self.path)
-        for k, v in new.items():
-            if k == "clipboard":
-                user.setdefault("clipboard", {})
-                user["clipboard"].update(v)
-            else:
-                user[k] = v
         try:
-            tmp = self.path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(user, indent=2), encoding="utf-8")
-            tmp.replace(self.path)
+            config.update_user_file(new, self.path)
         except OSError as e:
             self.msg.setText(f"Could not write {self.path.name}: {e}"); return
         log.info("settings saved")
@@ -346,8 +433,8 @@ class SettingsDialog(QDialog):
         self.accept()
 
 
-def open_settings(cfg: dict, on_saved, parent=None, path: Path = None) -> SettingsDialog:
-    dlg = SettingsDialog(cfg, path, parent)
+def open_settings(cfg: dict, on_saved, parent=None, path: Path = None, tab: str = None) -> SettingsDialog:
+    dlg = SettingsDialog(cfg, path, parent, tab=tab)
     dlg.saved.connect(on_saved)
     dlg.finished.connect(lambda _=0: _open.remove(dlg) if dlg in _open else None)
     _open.append(dlg)

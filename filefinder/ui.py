@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QToolButton, QVBoxLayout, QWidget, QGraphicsDropShadowEffect,
 )
 
-from . import daterange, search, winutil
+from . import config, daterange, search, winutil
 from .search import TYPE_EXTS
 
 log = logging.getLogger("ui")
@@ -61,6 +61,45 @@ def make_icon(size=64) -> QIcon:
     p.drawText(QRect(0, 0, size, size), Qt.AlignCenter, "F")
     p.end()
     return QIcon(pm)
+
+
+def draw_folder(p: QPainter, box: QRect, color: QColor, tint_alpha=40):
+    """A small folder shape: tinted body with a tab, outlined in the column colour."""
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    tint = QColor(color); tint.setAlpha(tint_alpha)
+    p.setPen(Qt.NoPen); p.setBrush(tint); p.drawRoundedRect(box, 8, 8)
+    w, h = box.width(), box.height()
+    fx, fy, fw, fh = box.left() + w * 0.2, box.top() + h * 0.3, w * 0.6, h * 0.44
+    p.setBrush(QColor(color))
+    p.drawRoundedRect(QRect(int(fx), int(fy - h * 0.07), int(fw * 0.45), int(h * 0.16)), 2, 2)  # tab
+    p.drawRoundedRect(QRect(int(fx), int(fy), int(fw), int(fh)), 2.5, 2.5)  # body
+    p.restore()
+
+
+def folder_icon(color: str, size=32) -> QIcon:
+    pm = QPixmap(size, size); pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    draw_folder(p, QRect(0, 0, size, size), QColor(color), tint_alpha=0)
+    p.end()
+    return QIcon(pm)
+
+
+def leaf(path: str) -> str:
+    """Last part of a Windows or Linux path: 'Z:\\Prod\\WIP' -> 'WIP', 'Z:\\' -> 'Z:\\'."""
+    parts = re.split(r"[\\/]", (path or "").rstrip("\\/"))
+    return parts[-1] if parts and parts[-1] and not parts[-1].endswith(":") else path
+
+
+def week_label(cfg, today=None):
+    """('W51', 'Week 51: 14 Dec to 20 Dec 2026') for the bottom bar."""
+    today = today or dt.date.today()
+    wso = cfg.get("week_starts_on", "monday")
+    n = daterange.week_number(today, wso)
+    start = daterange._week_start(today, wso)
+    end = start + dt.timedelta(days=6)
+    kind = "ISO week" if wso == "monday" else "Week"
+    return f"W{n}", f"{kind} {n}: {start:%d %b} to {end:%d %b %Y}"
 
 
 def fmt_date(ts) -> str:
@@ -125,6 +164,8 @@ class ResultDelegate(QStyledItemDelegate):
 
     def _tag(self, e):
         t = self.t
+        if e["type"] == "folder":
+            return "", t["net"] if e.get("source") == "network" else t["local"]
         if e["type"] == "file":
             ext = e["ext"]
             if ext.startswith(".ppt"): return "PPT", t["ppt"]
@@ -155,19 +196,22 @@ class ResultDelegate(QStyledItemDelegate):
             p.restore(); return
         label, color = self._tag(e)
         box = QRect(r.left() + 14, r.top() + 13, 28, 28)
-        tint = QColor(color); tint.setAlpha(40); p.setPen(Qt.NoPen); p.setBrush(tint); p.drawRoundedRect(box, 8, 8)
-        f = QFont(base); f.setPointSizeF(max(6.5, base.pointSizeF() * 0.72)); f.setBold(True)
-        p.setFont(f); p.setPen(QColor(color)); p.drawText(box, Qt.AlignCenter, label)
+        if e["type"] == "folder":
+            draw_folder(p, box, QColor(color))
+        else:
+            tint = QColor(color); tint.setAlpha(40); p.setPen(Qt.NoPen); p.setBrush(tint); p.drawRoundedRect(box, 8, 8)
+            f = QFont(base); f.setPointSizeF(max(6.5, base.pointSizeF() * 0.72)); f.setBold(True)
+            p.setFont(f); p.setPen(QColor(color)); p.drawText(box, Qt.AlignCenter, label)
 
         x0, x1 = r.left() + 52, r.right() - 12
         # date
         f = QFont(base); f.setPointSizeF(base.pointSizeF() * 0.88)
         p.setFont(f); p.setPen(QColor(t["muted"]))
-        date = fmt_date(e.get("mtime") if e["type"] == "file" else e.get("updated"))
+        date = fmt_date(e.get("mtime") if e["type"] in ("file", "folder") else e.get("updated"))
         dw = QFontMetrics(f).horizontalAdvance(date)
         p.drawText(QRect(x1 - dw, r.top() + 8, dw, 18), Qt.AlignRight | Qt.AlignVCenter, date)
         # name
-        title = e["name"] if e["type"] == "file" else e["title"]
+        title = e["name"] if e["type"] in ("file", "folder") else e["title"]
         nf = QFont(base); nf.setBold(True)
         fm = QFontMetrics(nf)
         shown = fm.elidedText(title or "", Qt.ElideRight, x1 - x0 - dw - 10)
@@ -181,11 +225,15 @@ class ResultDelegate(QStyledItemDelegate):
         # second line
         sf = QFont("Consolas"); sf.setPointSizeF(max(7.5, base.pointSizeF() * 0.82))
         p.setFont(sf)
-        if e["type"] == "file":
+        if e["type"] in ("file", "folder"):
             right = []
-            if e.get("version", 1) > 1:
+            if e["type"] == "folder":
+                right.append("Folder")
+                if e.get("picked"):
+                    right.append("★ Picked")
+            elif e.get("version", 1) > 1:
                 right.append(f"v{e['version']}")
-            if e.get("older"):
+            if e["type"] == "file" and e.get("older"):
                 right.append(f"+{e['older']} older")
             rt = "  ".join(right)
             rw = QFontMetrics(sf).horizontalAdvance(rt) if rt else 0
@@ -215,6 +263,7 @@ class ResultDelegate(QStyledItemDelegate):
 class Column(QFrame):
     selected = Signal(object)
     activated = Signal(object)
+    context = Signal(object, object)
 
     def __init__(self, role, title, subtitle, t, delegate):
         super().__init__()
@@ -234,9 +283,12 @@ class Column(QFrame):
         self.hint = QLabel("Tab to open"); self.hint.setObjectName("colSub"); self.hint.hide()
         self.list = QListWidget(); self.list.setFocusPolicy(Qt.NoFocus); self.list.setFrameShape(QFrame.NoFrame)
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel); self.list.setItemDelegate(delegate)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # rows elide long names instead
         self.list.setSelectionMode(QAbstractItemView.SingleSelection); self.list.setUniformItemSizes(False)
         self.list.itemClicked.connect(lambda it: self.selected.emit(self))
         self.list.itemDoubleClicked.connect(lambda it: self.activated.emit(it.data(Qt.UserRole)))
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(lambda pos: self.context.emit(self, pos))
         self.empty = QLabel(""); self.empty.setObjectName("empty"); self.empty.setWordWrap(True); self.empty.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         lay.addWidget(head); lay.addWidget(self.big); lay.addWidget(self.hint); lay.addWidget(self.list, 1); lay.addWidget(self.empty, 1)
         self.empty.hide()
@@ -354,7 +406,14 @@ class SearchRunner(QObject):
             entries = search.group_versions(rows, self.cfg["group_across_folders"])
             for e in entries:
                 e["type"] = "file"
-            local, net = search.split_columns(entries)
+            folders = []
+            if mode not in ("notes", "clip"):
+                folders = search.search_folders(self.conn, q, self.cfg, type_filter=mode if mode in TYPE_EXTS else "", recent_only=(mode == "recent"))
+                picked = {config.norm_folder(f.get("path", "")).lower() for f in self.cfg.get("picked_folders", [])}
+                for f in folders:
+                    f["type"] = "folder"
+                    f["picked"] = config.norm_folder(f["path"]).lower() in picked
+            local, net = search.split_columns(search.merge_folders(folders, entries))
             notes = []
             if mode not in TYPE_EXTS and not q.exts:
                 kinds = {"notes": ("note", "secret"), "clip": ("clip",)}.get(mode, ("note", "secret", "clip"))
@@ -443,6 +502,7 @@ class FinderWindow(QWidget):
         self.expanded = None
         self._modal = False
         self._del_armed = None
+        self.settings_tab = None  # which Settings tab to open next, e.g. "Picked folders"
         self.q = search.Query()
         self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_ShowWithoutActivating, False)
@@ -515,20 +575,32 @@ class FinderWindow(QWidget):
             body.addWidget(c, 1)
         self.colbox = QWidget(); self.colbox.setLayout(body); self.colbox.setObjectName("colbox")
         root.addWidget(self.colbox, 1)
+        for c in self.cols:
+            c.context.connect(self._context_menu)
 
         foot = QHBoxLayout(); foot.setContentsMargins(12, 6, 12, 6); foot.setSpacing(6)
+        self.picked_btn = QToolButton(); self.picked_btn.setObjectName("pickedBtn"); self.picked_btn.setText("▴ Folders")
+        self.picked_btn.setFocusPolicy(Qt.NoFocus); self.picked_btn.setCursor(Qt.PointingHandCursor)
+        self.picked_btn.setToolTip("Your picked folders  Ctrl+G")
+        self.picked_btn.clicked.connect(self.show_picked_menu)
+        foot.addWidget(self.picked_btn)
+        sep = QFrame(); sep.setObjectName("footSep"); sep.setFixedSize(1, 18); foot.addWidget(sep)
         self.actions = QHBoxLayout(); self.actions.setSpacing(6)
         self.btns = {}
         for key, label in [("open", "Open  ⏎"), ("folder", "Open folder  Ctrl+⏎"), ("copy", "Copy path  Ctrl+C"), ("versions", "Versions  Ctrl+H"),
-                           ("reveal", "Reveal  Ctrl+R"), ("pin", "Keep forever  Ctrl+P"), ("delete", "Delete  Del")]:
+                           ("pick", "Pick folder  Ctrl+D"), ("reveal", "Reveal  Ctrl+R"), ("pin", "Keep forever  Ctrl+P"), ("delete", "Delete  Del")]:
             b = QPushButton(label); b.setObjectName("act"); b.setFocusPolicy(Qt.NoFocus); b.setCursor(Qt.PointingHandCursor)
             self.btns[key] = b; self.actions.addWidget(b)
         self.btns["open"].clicked.connect(self.act_primary); self.btns["folder"].clicked.connect(self.act_folder)
         self.btns["copy"].clicked.connect(self.act_copy); self.btns["versions"].clicked.connect(self.show_versions)
         self.btns["reveal"].clicked.connect(self.toggle_reveal); self.btns["pin"].clicked.connect(self.act_pin)
-        self.btns["delete"].clicked.connect(self.act_delete)
+        self.btns["delete"].clicked.connect(self.act_delete); self.btns["pick"].clicked.connect(self.act_pick)
         foot.addLayout(self.actions); foot.addStretch(1)
         self.status = QLabel(""); self.status.setObjectName("status"); foot.addWidget(self.status)
+        self.week = QLabel(""); self.week.setObjectName("weekBadge"); self.week.setAlignment(Qt.AlignCenter)
+        foot.addSpacing(4); foot.addWidget(self.week)
+        self.week.setVisible(bool(self.cfg.get("show_week_badge", True)))
+        self._update_week()
         self.footw = QWidget(); self.footw.setLayout(foot); self.footw.setObjectName("foot")
         root.addWidget(self.footw)
 
@@ -569,6 +641,12 @@ class FinderWindow(QWidget):
         QPushButton#act:hover {{ background:{t['surface2']}; }}
         QPushButton#act:pressed {{ background:{t['selsoft']}; }}
         QWidget#foot {{ background:{t['bg']}; border-top:1px solid {t['line']}; border-bottom-left-radius:15px; border-bottom-right-radius:15px; }}
+        QToolButton#pickedBtn {{ background:transparent; border:1px solid transparent; border-radius:8px; padding:3px 9px;
+                                 color:{t['accent']}; font-weight:600; font-size:{max(8, int(self.cfg.get('font_size', 11)) - 2)}pt; }}
+        QToolButton#pickedBtn:hover {{ background:{t['surface2']}; }}
+        QFrame#footSep {{ background:{t['line']}; border:0; }}
+        QLabel#weekBadge {{ background:{t['selsoft']}; color:{t['accent']}; border-radius:9px; padding:1px 8px; font-weight:700;
+                            font-size:{max(8, int(self.cfg.get('font_size', 11)) - 2)}pt; }}
         QFrame#savePanel {{ background:{t['bg']}; border-bottom:1px solid {t['line']}; }}
         QFrame#savePanel QLineEdit, QFrame#savePanel QPlainTextEdit {{ background:{t['field']}; border:1px solid {t['line']}; border-radius:8px; padding:5px 9px; }}
         QFrame#savePanel QLineEdit:focus, QFrame#savePanel QPlainTextEdit:focus {{ border:2px solid {t['ring']}; padding:4px 8px; }}
@@ -632,6 +710,7 @@ class FinderWindow(QWidget):
         g = screen.availableGeometry()
         w, h = self.width(), self.height()
         self.move(g.left() + (g.width() - w) // 2, g.top() + int(g.height() * 0.12))
+        self._update_week()
         self.run_search()
         self.show(); self.raise_(); self.activateWindow()
         winutil.force_foreground(int(self.winId()))
@@ -702,8 +781,13 @@ class FinderWindow(QWidget):
         for i, c in enumerate(self.cols):
             data = self.full[i]
             c.full = data
-            limit = self.cfg["rows_expanded"] if self.expanded == i else cap
-            shown = data[:limit]
+            if self.expanded == i:
+                shown = data[:self.cfg["rows_expanded"]]
+            else:
+                fcap = max(0, int(self.cfg.get("folder_rows", 3)))
+                dirs = [e for e in data if e.get("type") == "folder"][:min(fcap, cap)]
+                rest = [e for e in data if e.get("type") != "folder"][:cap - len(dirs)]
+                shown = dirs + rest
             items = list(shown)
             if len(data) > len(shown):
                 items.append({"type": "more", "count": len(data) - len(shown)})
@@ -846,6 +930,8 @@ class FinderWindow(QWidget):
             if k == Qt.Key_P: self.act_pin(); return True
             if k == Qt.Key_R: self.toggle_reveal(); return True
             if k == Qt.Key_L: self.edit.setFocus(); self.edit.selectAll(); return True
+            if k == Qt.Key_D: self.act_pick(); return True
+            if k == Qt.Key_G: self.show_picked_menu(); return True
             if k == Qt.Key_Right:
                 self.expand(self.cur); return True
         if k == Qt.Key_Delete:
@@ -878,7 +964,9 @@ class FinderWindow(QWidget):
         e = self.entry()
         show = {k: False for k in self.btns}
         if e and e["type"] == "file":
-            show.update(open=True, folder=True, copy=True, versions=True)
+            show.update(open=True, folder=True, copy=True, versions=True, pick=True)
+        elif e and e["type"] == "folder":
+            show.update(open=True, folder=True, copy=True, pick=True)
         elif e and e["type"] == "note":
             show.update(open=True, delete=True)
             if e["kind"] == "secret": show["reveal"] = True
@@ -891,8 +979,16 @@ class FinderWindow(QWidget):
             self.btns["open"].setText("Copy  ⏎")
         elif e and e["type"] == "more":
             self.btns["open"].setText("Show all  ⏎")
+        elif e and e["type"] == "folder":
+            self.btns["open"].setText("Open in Explorer  ⏎")
         else:
             self.btns["open"].setText("Open  ⏎")
+        if e and e["type"] == "folder":
+            self.btns["folder"].setText("Show in parent  Ctrl+⏎")
+        else:
+            self.btns["folder"].setText("Open folder  Ctrl+⏎")
+        target = self.pick_target(e)
+        self.btns["pick"].setText(("Unpick folder" if target and self.is_picked(target) else "Pick folder") + "  Ctrl+D")
 
     def set_clipboard(self, text, private=False):
         self.watcher.suppress(1.5)
@@ -910,6 +1006,8 @@ class FinderWindow(QWidget):
             return
         if e["type"] == "more":
             self.expand(self.cur); return
+        if e["type"] == "folder":
+            self.open_folder_path(e["path"], mark=True); return
         if e["type"] == "file":
             if not os.path.exists(e["path"]):
                 self.toast("File not found. Is the drive connected?"); return
@@ -941,6 +1039,8 @@ class FinderWindow(QWidget):
 
     def act_folder(self):
         e = self.entry()
+        if e and e["type"] == "folder":
+            winutil.reveal_in_explorer(e["path"]); self.hide(); return
         if e and e["type"] == "file":
             try:
                 winutil.open_folder(e["path"]); self.hide()
@@ -949,14 +1049,14 @@ class FinderWindow(QWidget):
 
     def act_reveal_explorer(self):
         e = self.entry()
-        if e and e["type"] == "file":
+        if e and e["type"] in ("file", "folder"):
             winutil.reveal_in_explorer(e["path"]); self.hide()
 
     def act_copy(self):
         e = self.entry()
         if not e:
             return
-        if e["type"] == "file":
+        if e["type"] in ("file", "folder"):
             self.set_clipboard(e["path"]); self.toast("Path copied")
         elif e["type"] == "note":
             self.act_primary()
@@ -984,8 +1084,8 @@ class FinderWindow(QWidget):
     def act_delete(self):
         e = self.entry()
         if not e or e["type"] != "note":
-            if e and e["type"] == "file":
-                self.toast("Files are never deleted from here")
+            if e and e["type"] in ("file", "folder"):
+                self.toast("Files and folders are never deleted from here")
             return
         if e["kind"] == "clip" or self._del_armed == e["id"]:
             self.notes.delete(e["id"]); self._del_armed = None
@@ -1030,6 +1130,180 @@ class FinderWindow(QWidget):
             winutil.open_path(p); search.mark_opened(self.conn, p); self.hide()
         except OSError as ex:
             self.toast(str(ex))
+
+    # ---- week badge
+    def _update_week(self):
+        text, tip = week_label(self.cfg)
+        self.week.setText(text); self.week.setToolTip(tip)
+
+    # ---- picked folders: a short list you choose yourself, saved in config.json
+    def picked(self):
+        out = []
+        for f in self.cfg.get("picked_folders", []) or []:
+            if isinstance(f, str):
+                f = {"path": f}
+            path = config.norm_folder(f.get("path", ""))
+            if path:
+                out.append({"path": path, "name": (f.get("name") or "").strip()})
+        return out
+
+    def is_picked(self, path):
+        key = config.norm_folder(path).lower()
+        return any(f["path"].lower() == key for f in self.picked())
+
+    def pick_target(self, e):
+        """The folder that Ctrl+D picks: a folder row itself, or the folder a file is in."""
+        if not e:
+            return None
+        if e.get("type") == "folder":
+            return e["path"]
+        if e.get("type") == "file":
+            return e.get("folder") or os.path.dirname(e["path"])
+        return None
+
+    def _save_picked(self, items):
+        self.cfg["picked_folders"] = items
+        try:
+            config.update_user_file({"picked_folders": items}, config.config_path_of(self.cfg))
+        except OSError as ex:
+            self.toast(f"Could not save picked folders: {ex}")
+            return False
+        return True
+
+    def toggle_pick(self, path):
+        path = config.norm_folder(path)
+        if not path:
+            return
+        items = self.picked()
+        if self.is_picked(path):
+            items = [f for f in items if f["path"].lower() != path.lower()]
+            if self._save_picked(items):
+                self.toast(f"Removed from picked folders: {path}")
+        else:
+            items.append({"path": path, "name": ""})
+            if self._save_picked(items):
+                self.toast(f"Picked: {path}   ·   Ctrl+G opens the list")
+        self._refresh_picked_marks()
+        self._update_actions()
+
+    def _refresh_picked_marks(self):
+        for c in self.cols:
+            for i in range(c.list.count()):
+                it = c.list.item(i); e = it.data(Qt.UserRole)
+                if e and e.get("type") == "folder":
+                    e["picked"] = self.is_picked(e["path"]); it.setData(Qt.UserRole, e)
+            c.list.viewport().update()
+
+    def act_pick(self):
+        target = self.pick_target(self.entry())
+        if target:
+            self.toggle_pick(target)
+        else:
+            self.toast("Select a file or folder first")
+
+    def _is_network(self, path):
+        low = path.lower()
+        if low.startswith(("\\\\", "//")):
+            return True
+        for f in self.cfg.get("folders", []):
+            root = config.norm_folder(f.get("path", "")).lower()
+            if f.get("source") == "network" and root and low.startswith(root):
+                return True
+        return False
+
+    def build_picked_menu(self):
+        t = self.t
+        m = QMenu(self)
+        items = self.picked()
+        if not items:
+            a = m.addAction("No picked folders yet"); a.setEnabled(False)
+        fm = QFontMetrics(m.font())
+        icons = {False: folder_icon(t["local"]), True: folder_icon(t["net"])}
+        for f in items:
+            name = f["name"] or leaf(f["path"])
+            shown = fm.elidedText(f["path"], Qt.ElideMiddle, 320)
+            a = m.addAction(icons[self._is_network(f["path"])], f"{name}\t{shown}")
+            a.setToolTip(f["path"])
+            a.triggered.connect(lambda _=False, p=f["path"]: self.open_folder_path(p))
+        m.addSeparator()
+        target = self.pick_target(self.entry())
+        if target:
+            label = ("Unpick " if self.is_picked(target) else "Pick ") + leaf(target)
+            m.addAction(label + "\tCtrl+D", lambda p=target: self.toggle_pick(p))
+        m.addAction("Manage picked folders…", self.open_picked_settings)
+        m.aboutToShow.connect(lambda: setattr(self, "_modal", True))
+        m.aboutToHide.connect(lambda: (setattr(self, "_modal", False), self.edit.setFocus()))
+        return m
+
+    def show_picked_menu(self):
+        m = self.build_picked_menu()
+        self._picked_menu = m  # kept for tests
+        b = self.picked_btn
+        h = m.sizeHint().height()
+        pos = b.mapToGlobal(QPoint(0, -h - 4))
+        if pos.y() < 0:
+            pos = b.mapToGlobal(QPoint(0, b.height() + 4))
+        m.popup(pos)
+
+    def open_picked_settings(self):
+        self.settings_tab = "Picked folders"
+        self.settings_requested.emit()
+
+    def open_folder_path(self, path, mark=False):
+        """Opens a folder in Explorer (or the default file manager). Works for Z:, Y: and \\\\server paths."""
+        try:
+            winutil.open_path(path)
+        except OSError:
+            self.toast("Folder not reachable. Is the drive connected?"); return
+        if mark:
+            search.mark_opened(self.conn, path)
+        self.hide()
+
+    # ---- right-click on a result
+    def _context_menu(self, col, pos):
+        it = col.list.itemAt(pos)
+        if it is None:
+            return
+        col.list.setCurrentItem(it)
+        self.cur = self.cols.index(col)
+        self._select(self.cur, col.list.row(it))
+        m = self.build_context_menu(it.data(Qt.UserRole))
+        if m is None:
+            return
+        self._modal = True
+        m.exec(col.list.viewport().mapToGlobal(pos))
+        self._modal = False
+        self.edit.setFocus()
+
+    def build_context_menu(self, e):
+        if not e or e.get("type") == "more":
+            return None
+        m = QMenu(self)
+        if e["type"] == "folder":
+            m.addAction("Open in Explorer\tEnter", self.act_primary)
+            m.addAction("Show in parent folder\tCtrl+Enter", self.act_folder)
+            m.addAction("Copy path\tCtrl+C", self.act_copy)
+        elif e["type"] == "file":
+            m.addAction("Open\tEnter", self.act_primary)
+            m.addAction("Open folder\tCtrl+Enter", self.act_folder)
+            m.addAction("Show in Explorer\tCtrl+E", self.act_reveal_explorer)
+            m.addAction("Copy path\tCtrl+C", self.act_copy)
+            m.addAction("Versions and similar\tCtrl+H", self.show_versions)
+        else:
+            m.addAction("Copy\tEnter", self.act_primary)
+            if e["kind"] == "clip":
+                m.addAction("Keep forever\tCtrl+P", self.act_pin)
+            m.addAction("Delete\tDel", self.act_delete)
+        target = self.pick_target(e)
+        if target:
+            m.addSeparator()
+            base = leaf(target)
+            if self.is_picked(target):
+                m.addAction(f"Remove {base} from picked folders\tCtrl+D", lambda p=target: self.toggle_pick(p))
+            else:
+                what = "this folder" if e["type"] == "folder" else f"folder {base}"
+                m.addAction(f"Add {what} to picked folders\tCtrl+D", lambda p=target: self.toggle_pick(p))
+        return m
 
     # ---- notes
     def begin_save(self):
