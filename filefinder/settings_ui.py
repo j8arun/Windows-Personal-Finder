@@ -1,0 +1,355 @@
+"""Settings window: change everything without touching config.json.
+
+The dialog edits a copy of the values, writes them to config.json (keeping any
+keys it does not know about) and then asks the app to restart so they apply.
+"""
+import json
+import logging
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QFontComboBox, QFormLayout, QHBoxLayout,
+    QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget,
+    QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+)
+
+from . import config, schedule, winutil
+
+log = logging.getLogger("settings")
+
+SCHEDULES = ["daily 19:15", "weekly fri 19:30", "hourly", "manual"]
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+_open = []  # keeps the dialog alive while it is shown
+
+
+def read_user_file(path: Path) -> dict:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+
+
+def lines(text: str) -> list:
+    return [ln.strip() for ln in text.splitlines() if ln.strip()]
+
+
+class SettingsDialog(QDialog):
+    saved = Signal()
+
+    def __init__(self, cfg: dict, path: Path = None, parent=None):
+        super().__init__(parent)
+        self.cfg = cfg
+        self.path = Path(path) if path else config.CONFIG_PATH
+        self.setWindowTitle("File finder settings")
+        self.setMinimumSize(760, 560)
+        self.setModal(True)
+        self._style()
+        root = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        root.addWidget(self.tabs, 1)
+        self._tab_folders()
+        self._tab_look()
+        self._tab_search()
+        self._tab_clip()
+        self._tab_keys()
+        row = QHBoxLayout()
+        self.msg = QLabel(""); self.msg.setObjectName("msg")
+        row.addWidget(self.msg, 1)
+        reset = QPushButton("Reset to defaults"); reset.clicked.connect(self._reset)
+        cancel = QPushButton("Cancel"); cancel.clicked.connect(self.reject)
+        ok = QPushButton("Save and restart"); ok.setObjectName("primary"); ok.setDefault(True); ok.clicked.connect(self._save)
+        for b in (reset, cancel, ok):
+            row.addWidget(b)
+        root.addLayout(row)
+        self._load(cfg)
+
+    # ---- look
+    def _style(self):
+        from .ui import LIGHT, theme
+        t = theme()
+        fam = str(self.cfg.get("font", "Calibri")).replace("'", "")
+        self.setStyleSheet(f"""
+        QDialog {{ background:{t['surface']}; }}
+        QWidget {{ color:{t['fg']}; font-family:'{fam}','Segoe UI Variable Text','Segoe UI'; font-size:{self.cfg.get('font_size', 11)}pt; }}
+        QTabWidget::tab-bar {{ alignment:center; }}
+        QTabWidget::pane {{ background:{t['bg']}; border:1px solid {t['line']}; border-radius:12px; top:-1px; }}
+        QTabBar::tab {{ background:transparent; border:0; border-radius:8px; padding:7px 16px; margin:4px 3px 10px 3px; color:{t['muted']}; font-weight:500; }}
+        QTabBar::tab:hover {{ background:{t['surface2']}; color:{t['fg']}; }}
+        QTabBar::tab:selected {{ background:{t['selsoft']}; color:{t['accent']}; font-weight:600; }}
+        QLineEdit, QPlainTextEdit, QSpinBox, QComboBox, QFontComboBox {{ background:{t['field']}; border:1px solid {t['line']}; border-radius:7px; padding:4px 8px; }}
+        QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QComboBox:focus, QFontComboBox:focus {{ border:2px solid {t['ring']}; padding:3px 7px; }}
+        QTableWidget {{ background:{t['group']}; border:1px solid {t['line']}; border-radius:10px; gridline-color:transparent;
+                        selection-background-color:{t['sel']}; selection-color:{t['fg']}; }}
+        QTableWidget::item {{ border-bottom:1px solid {t['line']}; }}
+        QTableWidget QComboBox {{ padding:2px 6px; min-width:84px; }}
+        QHeaderView::section {{ background:{t['group']}; color:{t['muted']}; border:0; border-bottom:1px solid {t['line']}; padding:6px 8px; font-weight:600; }}
+        QPushButton {{ background:{t['field']}; border:1px solid {t['line']}; border-radius:8px; padding:6px 14px; }}
+        QPushButton:hover {{ background:{t['surface2']}; }}
+        QPushButton:pressed {{ background:{t['selsoft']}; }}
+        QPushButton#primary {{ background:{t['btn']}; color:#ffffff; border:0; font-weight:600; }}
+        QPushButton#primary:hover {{ background:{t['btnhover']}; }}
+        QLabel#hint {{ color:{t['muted']}; font-size:{max(8, int(self.cfg.get('font_size', 11)) - 2)}pt; }}
+        QLabel#msg {{ color:{t['pdf']}; }}
+        QScrollBar:vertical {{ width:9px; background:transparent; margin:2px; }}
+        QScrollBar::handle:vertical {{ background:{t['line']}; border-radius:3px; min-height:30px; }}
+        QScrollBar::add-line, QScrollBar::sub-line {{ height:0; }}
+        QMenu {{ background:{t['field']}; border:1px solid {t['line']}; border-radius:10px; padding:5px; }}
+        QMenu::item {{ padding:5px 22px 5px 12px; border-radius:6px; }}
+        QMenu::item:selected {{ background:{t['btn']}; color:#ffffff; }}
+        """)
+
+    def _page(self, title):
+        w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(14, 14, 14, 14); lay.setSpacing(10)
+        self.tabs.addTab(w, title)
+        return lay
+
+    @staticmethod
+    def _hint(text):
+        l = QLabel(text); l.setObjectName("hint"); l.setWordWrap(True)
+        return l
+
+    # ---- folders
+    def _tab_folders(self):
+        lay = self._page("Folders")
+        lay.addWidget(self._hint("Only these folders are indexed. Local drives are checked more carefully for changes; "
+                                 "network drives are quicker to scan. Schedules: daily 19:15, weekly fri 19:30, hourly, manual."))
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["On", "Folder or drive", "Type", "Schedule", "Read text"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        h = self.table.horizontalHeader()
+        h.setSectionResizeMode(1, QHeaderView.Stretch)
+        for c in (0, 2, 3, 4):
+            h.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        lay.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        add = QPushButton("Add folder…"); add.clicked.connect(self._add_folder)
+        rem = QPushButton("Remove selected"); rem.clicked.connect(self._remove_folder)
+        row.addWidget(add); row.addWidget(rem); row.addStretch(1)
+        lay.addLayout(row)
+
+    def _add_row(self, path="", source="local", sched="daily 19:15", read_text=True, enabled=True):
+        r = self.table.rowCount(); self.table.insertRow(r)
+        on = QCheckBox(); on.setChecked(enabled)
+        wrap = QWidget(); wl = QHBoxLayout(wrap); wl.setContentsMargins(10, 0, 0, 0); wl.addWidget(on)
+        self.table.setCellWidget(r, 0, wrap)
+        self.table.setItem(r, 1, QTableWidgetItem(path))
+        typ = QComboBox(); typ.addItems(["local", "network"]); typ.setCurrentText(source if source in ("local", "network") else "local")
+        self.table.setCellWidget(r, 2, typ)
+        sc = QComboBox(); sc.setEditable(True); sc.addItems(SCHEDULES); sc.setCurrentText(sched)
+        self.table.setCellWidget(r, 3, sc)
+        rt = QCheckBox(); rt.setChecked(read_text)
+        wrap2 = QWidget(); w2 = QHBoxLayout(wrap2); w2.setContentsMargins(16, 0, 0, 0); w2.addWidget(rt)
+        self.table.setCellWidget(r, 4, wrap2)
+        self.table.setRowHeight(r, 38)
+
+    def _add_folder(self):
+        d = QFileDialog.getExistingDirectory(self, "Choose a folder or drive to index")
+        if d:
+            d = d.replace("/", "\\") if ":" in d[:3] else d
+            self._add_row(d, "local", "daily 19:15", True)
+
+    def _remove_folder(self):
+        rows = sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)
+        for r in rows:
+            self.table.removeRow(r)
+
+    def _folders_out(self):
+        out = []
+        for r in range(self.table.rowCount()):
+            path = (self.table.item(r, 1).text() if self.table.item(r, 1) else "").strip()
+            if not path:
+                continue
+            sched = self.table.cellWidget(r, 3).currentText().strip()
+            try:
+                schedule.parse(sched)
+            except Exception:
+                raise ValueError(f"Row {r + 1}: '{sched}' is not a schedule. Use e.g. daily 19:15, weekly fri 19:30, hourly or manual.")
+            out.append({
+                "path": path,
+                "source": self.table.cellWidget(r, 2).currentText(),
+                "schedule": sched,
+                "read_text": self.table.cellWidget(r, 4).findChild(QCheckBox).isChecked(),
+                "enabled": self.table.cellWidget(r, 0).findChild(QCheckBox).isChecked(),
+            })
+        return out
+
+    # ---- appearance
+    def _tab_look(self):
+        lay = self._page("Appearance")
+        form = QFormLayout(); form.setLabelAlignment(Qt.AlignLeft); form.setSpacing(10)
+        self.col_local = QCheckBox("Local"); self.col_net = QCheckBox("Network"); self.col_notes = QCheckBox("Notes")
+        cr = QHBoxLayout()
+        for c in (self.col_local, self.col_net, self.col_notes):
+            cr.addWidget(c)
+        cr.addStretch(1)
+        form.addRow("Columns shown", cr)
+        self.theme = QComboBox(); self.theme.addItems(["auto", "light", "dark"])
+        form.addRow("Theme", self.theme)
+        self.font = QFontComboBox(); self.font.setEditable(False)
+        form.addRow("Font", self.font)
+        self.font_size = QSpinBox(); self.font_size.setRange(8, 18); self.font_size.setSuffix(" pt")
+        form.addRow("Text size", self.font_size)
+        self.rows = QSpinBox(); self.rows.setRange(4, 40)
+        form.addRow("Rows per column", self.rows)
+        self.rows_exp = QSpinBox(); self.rows_exp.setRange(20, 1000)
+        form.addRow("Rows when a column is expanded", self.rows_exp)
+        self.win_w = QSpinBox(); self.win_w.setRange(640, 3000); self.win_w.setSuffix(" px")
+        self.win_h = QSpinBox(); self.win_h.setRange(360, 2000); self.win_h.setSuffix(" px")
+        sz = QHBoxLayout(); sz.addWidget(self.win_w); sz.addWidget(QLabel("by")); sz.addWidget(self.win_h); sz.addStretch(1)
+        form.addRow("Window size", sz)
+        lay.addLayout(form)
+        lay.addWidget(self._hint("Turn a column off to hide it; the others share the space. At least one column stays on."))
+        lay.addStretch(1)
+
+    # ---- search and dates
+    def _tab_search(self):
+        lay = self._page("Search and dates")
+        form = QFormLayout(); form.setSpacing(10)
+        self.year_start = QComboBox(); self.year_start.addItems(MONTHS)
+        form.addRow("Year starts in", self.year_start)
+        self.week_start = QComboBox(); self.week_start.addItems(["monday", "sunday"])
+        form.addRow("Week starts on", self.week_start)
+        self.group = QCheckBox("Treat the same file name in different folders as one family")
+        form.addRow("Versions", self.group)
+        lay.addLayout(form)
+        lay.addWidget(QLabel("File types to index (comma separated)"))
+        self.types = QLineEdit(); lay.addWidget(self.types)
+        lay.addWidget(QLabel("Never index (one pattern per line)"))
+        self.exclude = QPlainTextEdit(); lay.addWidget(self.exclude, 1)
+        lay.addWidget(self._hint("Patterns use * and ?. Example: C:\\ keeps the system drive out; *\\Temp\\* skips every Temp folder."))
+
+    # ---- clipboard
+    def _tab_clip(self):
+        lay = self._page("Clipboard and notes")
+        form = QFormLayout(); form.setSpacing(10)
+        self.clip_on = QCheckBox("Remember what I copy")
+        form.addRow("Clipboard memory", self.clip_on)
+        self.keep_days = QSpinBox(); self.keep_days.setRange(1, 3650); self.keep_days.setSuffix(" days")
+        form.addRow("Keep copied items for", self.keep_days)
+        self.min_chars = QSpinBox(); self.min_chars.setRange(1, 1000); self.min_chars.setSuffix(" characters")
+        form.addRow("Ignore copies shorter than", self.min_chars)
+        self.secret_secs = QSpinBox(); self.secret_secs.setRange(5, 300); self.secret_secs.setSuffix(" seconds")
+        form.addRow("Clear clipboard after copying a secret", self.secret_secs)
+        lay.addLayout(form)
+        lay.addWidget(QLabel("Never record copies from these programs (one per line)"))
+        self.skip_apps = QPlainTextEdit(); lay.addWidget(self.skip_apps, 1)
+        lay.addWidget(self._hint("Password managers are skipped by default. Items you save as a secret are encrypted for your Windows login."))
+
+    # ---- keys
+    def _tab_keys(self):
+        lay = self._page("Shortcuts")
+        form = QFormLayout(); form.setSpacing(10)
+        self.hotkey = QLineEdit(); self.hotkey.setPlaceholderText("alt+space")
+        form.addRow("Open the finder", self.hotkey)
+        self.hotkey2 = QLineEdit(); self.hotkey2.setPlaceholderText("ctrl+alt+space")
+        form.addRow("Backup shortcut", self.hotkey2)
+        self.mouse = QComboBox(); self.mouse.addItems(["off", "ctrl+middle"])
+        form.addRow("Mouse trigger", self.mouse)
+        lay.addLayout(form)
+        lay.addWidget(self._hint("Write shortcuts like alt+space, ctrl+alt+f or win+shift+f. The backup is used if the first one is taken by another program. "
+                                 "The mouse trigger needs the optional pynput package."))
+        lay.addStretch(1)
+
+    # ---- load / save
+    def _load(self, c: dict):
+        self.table.setRowCount(0)
+        for f in c["folders"]:
+            self._add_row(f.get("path", ""), f.get("source", "local"), f.get("schedule", "daily 19:15"), f.get("read_text", True), f.get("enabled", True))
+        cols = c.get("columns", {})
+        self.col_local.setChecked(cols.get("local", True)); self.col_net.setChecked(cols.get("network", True)); self.col_notes.setChecked(cols.get("notes", True))
+        self.theme.setCurrentText(str(c.get("theme", "auto")))
+        self.font.setCurrentFont(QFont(str(c.get("font", "Calibri"))))
+        self.font_size.setValue(int(c.get("font_size", 11)))
+        self.rows.setValue(int(c.get("rows_per_column", 12))); self.rows_exp.setValue(int(c.get("rows_expanded", 200)))
+        self.win_w.setValue(int(c["window"]["width"])); self.win_h.setValue(int(c["window"]["height"]))
+        self.year_start.setCurrentIndex(max(0, min(11, int(c.get("year_start_month", 1)) - 1)))
+        self.week_start.setCurrentText(str(c.get("week_starts_on", "monday")))
+        self.group.setChecked(bool(c.get("group_across_folders", False)))
+        self.types.setText(", ".join(c["file_types"]))
+        self.exclude.setPlainText("\n".join(c["exclude"]))
+        cl = c["clipboard"]
+        self.clip_on.setChecked(bool(cl.get("enabled", True))); self.keep_days.setValue(int(cl.get("keep_days", 30)))
+        self.min_chars.setValue(int(cl.get("min_chars", 4))); self.skip_apps.setPlainText("\n".join(cl.get("skip_apps", [])))
+        self.secret_secs.setValue(int(c.get("secret_clipboard_seconds", 20)))
+        self.hotkey.setText(str(c.get("hotkey", "alt+space"))); self.hotkey2.setText(str(c.get("hotkey_fallback", "ctrl+alt+space")))
+        self.mouse.setCurrentText("ctrl+middle" if c.get("mouse_trigger") else "off")
+
+    def _reset(self):
+        if QMessageBox.question(self, "Reset", "Put every setting back to its default? Nothing is saved until you press Save.") == QMessageBox.Yes:
+            self._load(config.default_config())
+
+    def collect(self) -> dict:
+        """Values from the form, in config.json shape. Raises ValueError with a readable message."""
+        for name, edit in (("Open the finder", self.hotkey), ("Backup shortcut", self.hotkey2)):
+            text = edit.text().strip()
+            if text:
+                try:
+                    winutil.parse_hotkey(text)
+                except Exception:
+                    raise ValueError(f"{name}: '{text}' is not a shortcut I can read. Try alt+space.")
+        if not self.hotkey.text().strip():
+            raise ValueError("Open the finder: please enter a shortcut, for example alt+space.")
+        cols = {"local": self.col_local.isChecked(), "network": self.col_net.isChecked(), "notes": self.col_notes.isChecked()}
+        if not any(cols.values()):
+            raise ValueError("Keep at least one column switched on.")
+        types = [t.strip() for t in self.types.text().replace(";", ",").split(",") if t.strip()]
+        types = [t if t.startswith(".") else "." + t for t in types]
+        if not types:
+            raise ValueError("Add at least one file type, for example .pptx")
+        return {
+            "folders": self._folders_out(),
+            "columns": cols,
+            "theme": self.theme.currentText(),
+            "font": self.font.currentFont().family(),
+            "font_size": self.font_size.value(),
+            "rows_per_column": self.rows.value(),
+            "rows_expanded": self.rows_exp.value(),
+            "window": {"width": self.win_w.value(), "height": self.win_h.value()},
+            "year_start_month": self.year_start.currentIndex() + 1,
+            "week_starts_on": self.week_start.currentText(),
+            "group_across_folders": self.group.isChecked(),
+            "file_types": types,
+            "exclude": lines(self.exclude.toPlainText()),
+            "clipboard": {
+                "enabled": self.clip_on.isChecked(), "keep_days": self.keep_days.value(), "min_chars": self.min_chars.value(),
+                "skip_apps": lines(self.skip_apps.toPlainText()),
+            },
+            "secret_clipboard_seconds": self.secret_secs.value(),
+            "hotkey": self.hotkey.text().strip(),
+            "hotkey_fallback": self.hotkey2.text().strip(),
+            "mouse_trigger": "ctrl+middle" if self.mouse.currentText() == "ctrl+middle" else "",
+        }
+
+    def _save(self):
+        try:
+            new = self.collect()
+        except ValueError as e:
+            self.msg.setText(str(e)); return
+        user = read_user_file(self.path)
+        for k, v in new.items():
+            if k == "clipboard":
+                user.setdefault("clipboard", {})
+                user["clipboard"].update(v)
+            else:
+                user[k] = v
+        try:
+            tmp = self.path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(user, indent=2), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError as e:
+            self.msg.setText(f"Could not write {self.path.name}: {e}"); return
+        log.info("settings saved")
+        self.saved.emit()
+        self.accept()
+
+
+def open_settings(cfg: dict, on_saved, parent=None, path: Path = None) -> SettingsDialog:
+    dlg = SettingsDialog(cfg, path, parent)
+    dlg.saved.connect(on_saved)
+    dlg.finished.connect(lambda _=0: _open.remove(dlg) if dlg in _open else None)
+    _open.append(dlg)
+    dlg.show(); dlg.raise_(); dlg.activateWindow()
+    return dlg

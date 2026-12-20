@@ -1,0 +1,86 @@
+{
+  "folders": [
+    {
+      "path": "F:\\",
+      "source": "local",
+      "schedule": "daily 19:15",
+      "read_text": true,
+      "enabled": true
+    },
+    {
+      "path": "Z:\\",
+      "source": "network",
+      "schedule": "weekly fri 19:30",
+      "read_text": false,
+      "enabled": true
+    },
+    {
+      "path": "Y:\\",
+      "source": "network",
+      "schedule": "weekly fri 19:30",
+      "read_text": false,
+      "enabled": true
+    }
+  ],
+  "file_types": [
+    ".pptx",
+    ".ppt",
+    ".xlsx",
+    ".xlsm",
+    ".xls",
+    ".docx",
+    ".doc",
+    ".pdf",
+    ".txt",
+    ".md",
+    ".csv"
+  ],
+  "exclude": [
+    "C:\\",
+    "*\\Temp\\*",
+    "*\\.git\\*",
+    "*\\node_modules\\*",
+    "*\\$RECYCLE.BIN\\*",
+    "~$*"
+  ],
+  "index_db": "index.db",
+  "notes_db": "notes.db",
+  "year_start_month": 1,
+  "week_starts_on": "monday",
+  "hotkey": "alt+space",
+  "hotkey_fallback": "ctrl+alt+space",
+  "mouse_trigger": "",
+  "run_missed_scans": true,
+  "hash_max_mb": 200,
+  "text_max_mb": 50,
+  "text_max_chars": 200000,
+  "group_across_folders": false,
+  "rows_per_column": 12,
+  "rows_expanded": 200,
+  "theme": "auto",
+  "font": "Calibri",
+  "font_size": 11,
+  "columns": {
+    "local": true,
+    "network": true,
+    "notes": true
+  },
+  "window": {
+    "width": 1040,
+    "height": 600
+  },
+  "clipboard": {
+    "enabled": true,
+    "keep_days": 30,
+    "min_chars": 4,
+    "max_chars": 100000,
+    "skip_apps": [
+      "KeePass.exe",
+      "KeePassXC.exe",
+      "1Password.exe",
+      "Bitwarden.exe",
+      "LastPass.exe"
+    ]
+  },
+  "secret_clipboard_seconds": 20
+}

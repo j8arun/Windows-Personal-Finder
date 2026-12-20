@@ -1,0 +1,107 @@
+# File finder 0.1
+
+One pop-up window that searches your files, your own notes and your clipboard history together.
+Files are indexed in the background, so search results appear in milliseconds.
+
+## New in 0.1.3
+
+- Apple-style look: softer grey surfaces, a 16 px rounded window, a blue Send button and matching gear button, pill-shaped filter buttons, rounded selection, tinted file-type badges, round column dots and column titles in normal case.
+- The Settings window gets centred pill tabs, rounded fields and table, and a blue Save and restart button.
+- Light and dark both follow the Theme setting (auto, light, dark). Your font, sizes, columns and config.json are unchanged.
+
+## First test (about 10 minutes)
+
+1. Install Python 3.10 or newer if it is not there already (`python --version`).
+2. Unzip this folder anywhere, for example `C:\FileFinder`.
+3. Open Settings (the ⚙ button, Ctrl+, or the tray menu). On the Folders tab, check that your real drives are listed (F:, Z:, Y:). Press Save and restart.
+4. Double-click `setup_packages.bat` (installs the packages once, needs the proxy to allow pip).
+5. Double-click `run_from_source.bat`. A tray icon with an F appears near the clock.
+6. Wait for the first scan. The window's bottom line shows progress. F: is quick, Z: and Y: take longer.
+7. Press **Alt + Space** (or click the tray icon) and start typing.
+
+If Alt + Space is taken (PowerToys Run uses it), the app switches to **Ctrl + Alt + Space** and tells you.
+Change the shortcut in Settings, on the Shortcuts tab, or move PowerToys Run to another shortcut.
+
+## Turning it into an exe
+
+1. `build_exe.bat` (takes a few minutes, creates `dist\FileFinder\`).
+2. `install_to_c.bat` copies it to `C:\FileFinder`, adds a Startup shortcut and starts it.
+   Running it again later updates the program and keeps your `config.json`, index and notes.
+
+The program restarts itself if it stops unexpectedly. Quit from the tray menu stops it for good.
+
+## Settings
+
+Open with the ⚙ button, Ctrl+, or the tray menu. Folders and schedules, which columns show (Local, Network, Notes), theme, font (default Calibri), text size, window size, file types, excluded paths, clipboard rules and shortcuts are all there. Saving restarts the app to apply them.
+
+## Keys
+
+| Key | Does |
+|---|---|
+| Alt + Space | open or hide the finder |
+| type anywhere | search (the box always has focus) |
+| Up, Down, PgUp, PgDn, Home, End | move through results |
+| Tab, Shift + Tab | next or previous column (when a column is expanded, it opens that column) |
+| Ctrl + 1, 2, 3 | go to Local, Network, Notes |
+| Enter | open the file, or copy the note |
+| Ctrl + Enter | open the folder |
+| Ctrl + E | show the file in Explorer |
+| Ctrl + C | copy the path (copy the note when a note is selected) |
+| Ctrl + H | show versions and similar files |
+| Ctrl + S | save what you typed as a note (the Send button) |
+| Ctrl + P | keep a clipboard item forever |
+| Ctrl + R | show or hide a secret |
+| Del | delete a note (twice) or a clipboard item. Ctrl + Shift + Del erases the last clipboard item |
+| Ctrl + Right, or Enter on "+ more" | expand a column |
+| Esc | closes the save panel, then collapses a column, then clears the search, then hides |
+| Alt + 1 to 9 | All, Recent, Date menu, PPT, Excel, Word, PDF, Notes, Clipboard |
+
+## What you can type
+
+- `wip` finds the word in file names, folders and the text inside files.
+- `WIP*.pptx`: `*` is any characters, `?` is one character, matched on the whole file name.
+- `"tag mapping"`: an exact phrase.
+- `ext:xlsx`: only that file type.
+- Dates: `d:today d:yesterday d:week d:lastweek d:30d`, `wk:50`, `wk:50/2025`, `m:nov`, `m:11/2025`, `q3`, `h1`, `2026`.
+  Combine freely: `WIP*.pptx q3 2026`. The Date menu just types these for you.
+
+## Notes, secrets and clipboard
+
+- Type text, press **Send** (Ctrl + S). Add a title and tags if you want. Long text is fine.
+- Tick **Secret** for passwords. The content is encrypted with your Windows login (DPAPI). Only the
+  title and tags can be searched. Enter copies it and the clipboard clears after 20 seconds.
+  A secret cannot be opened on another PC or Windows account, so use tray > Export notes before moving.
+- Everything you copy is kept for 30 days (Ctrl + P keeps one for good). Skipped: anything a password
+  manager or Windows marks as private, apps in `skip_apps`, very short or very long text.
+  Tray menu: pause for an hour, clear history.
+- Notes live in `notes.db`. This is the one file to back up. `index.db` can always be rebuilt.
+
+## What "version" means here
+
+Each time a file's size or modified time changes, a new version is recorded (local drives also compare content,
+so just opening and saving the same content does not count). `v6` on a row means the sixth recorded version.
+Files in the same folder with names like `_v2`, `_final`, `(1)`, `20261215` are grouped, with the newest shown
+and "+2 older" beside it. Ctrl + H lists the history and similar files anywhere on your drives.
+Network drives are not hashed (30 TB would take days), so only size and date are compared there.
+
+## Files in this folder
+
+- `config.json`: written by the Settings window, so you rarely need to open it. Holds folders, schedules, file types, excluded paths, hotkey, clipboard rules, week and year rules.
+- `index.db`, `notes.db`: created on first run. `logs\finder.log`: look here when something is wrong.
+- `filefinder\`: the program. `tests\`: automatic tests (`python -m pytest tests`).
+
+## Not done yet, on purpose
+
+- Outlook and Teams (the Notes column has room for them).
+- Clicking a folder name in a path (use Open folder, Ctrl + Enter).
+- Text inside old `.doc`, `.xls`, `.ppt` files (names are still searchable).
+- A settings window (tray > Open settings file; tray > Restart applies the change).
+- Windows' own "recent files" list. Recent means files you opened here or changed lately.
+
+## If something is wrong
+
+- No window on Alt + Space: read the tray message, or try the tray icon, then check `logs\finder.log`.
+- "pip" blocked: tell me, I can prepare an offline package folder.
+- A network drive is empty: check that Z: is connected in Explorer first. A scan of an unreachable drive is
+  skipped and never deletes what was indexed before.
+- Antivirus complains about the exe: ask IT to allow `C:\FileFinder`, or keep using `run_from_source.bat`.

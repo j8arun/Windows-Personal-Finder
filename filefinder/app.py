@@ -1,0 +1,299 @@
+"""Tray application: window, scheduler thread, hotkey, single instance, restart supervisor."""
+import datetime as dt
+import logging
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+
+from . import __version__, config, db, indexer, schedule, search, winutil
+from .config import APP_DIR
+
+log = logging.getLogger("app")
+RESTART_CODE = 42
+
+
+# ---------------------------------------------------------------- supervisor
+
+def supervise() -> int:
+    """First process: only watches. Starts the real app and starts it again if it dies."""
+    config.setup_logging(APP_DIR)
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "--worker"]
+    else:
+        cmd = [sys.executable, "-m", "filefinder", "--worker"]
+    flags = 0x08000000 if sys.platform == "win32" else 0  # no console window
+    crashes = []
+    while True:
+        try:
+            proc = subprocess.Popen(cmd, cwd=str(APP_DIR), creationflags=flags)
+            code = proc.wait()
+        except OSError:
+            log.exception("could not start the app")
+            code = 1
+        if code == 0:
+            return 0
+        if code == RESTART_CODE:
+            continue
+        now = time.time()
+        crashes = [t for t in crashes if now - t < 120] + [now]
+        log.error("app stopped unexpectedly (exit code %s), crash %d in the last 2 minutes", code, len(crashes))
+        if len(crashes) >= 5:
+            winutil.message_box("File finder", "File finder stopped 5 times in 2 minutes and will not restart again.\n\nDetails are in the logs folder next to the program.")
+            return 1
+        time.sleep(5)
+
+
+# ---------------------------------------------------------------- worker
+
+def run_worker() -> int:
+    from PySide6.QtCore import QObject, QThread, QTimer, Signal
+    from PySide6.QtGui import QAction
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
+
+    from .notes import NotesStore
+    from .ui import ClipboardWatcher, FinderWindow, make_icon
+
+    config.setup_logging(APP_DIR)
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+    app.setApplicationName("File finder")
+
+    config_error = None
+    try:
+        cfg = config.load_config()
+    except config.ConfigError as e:
+        config_error = str(e)
+        cfg = config.default_config()
+    log.info("File finder %s starting, folder %s", __version__, APP_DIR)
+
+    # one copy only
+    server_name = "FileFinder-" + os.environ.get("USERNAME", os.environ.get("USER", "user"))
+    sock = QLocalSocket()
+    sock.connectToServer(server_name)
+    if sock.waitForConnected(300):
+        sock.write(b"show"); sock.flush(); sock.waitForBytesWritten(300)
+        return 0
+    QLocalServer.removeServer(server_name)
+    server = QLocalServer()
+    server.listen(server_name)
+
+    conn = db.connect(cfg["index_db"])
+    db.init_index(conn)
+    notes = NotesStore(cfg["notes_db"], cfg)
+    notes.purge_expired()
+
+    watcher = ClipboardWatcher(notes, cfg)
+    window = FinderWindow(cfg, conn, notes, watcher)
+    icon = make_icon()
+
+    # ---- scanning thread
+    class ScanWorker(QObject):
+        status = Signal(str)
+        finished = Signal()
+
+        def __init__(self):
+            super().__init__()
+            self.stop_evt, self.wake, self.q = threading.Event(), threading.Event(), queue.Queue()
+            self.tried = {}
+            self.thread = threading.Thread(target=self.loop, daemon=True, name="scanner")
+
+        def request(self, path=None):
+            self.q.put(path or "*"); self.wake.set()
+
+        def loop(self):
+            winutil.lower_thread_priority()
+            c = db.connect(cfg["index_db"])
+            while not self.stop_evt.is_set():
+                jobs = []
+                try:
+                    forced = set()
+                    while not self.q.empty():
+                        forced.add(self.q.get_nowait())
+                    for rc in cfg["folders"]:
+                        if not rc.get("enabled", True):
+                            continue
+                        if "*" in forced or rc["path"] in forced:
+                            jobs.append(rc); continue
+                        last = db.get_meta(c, "last_scan:" + rc["path"])
+                        due = schedule.is_due(rc.get("schedule", "manual"), float(last) if last else None, dt.datetime.now(), cfg["run_missed_scans"])
+                        if due and time.time() - self.tried.get(rc["path"], 0) > 600:
+                            jobs.append(rc)
+                    for rc in jobs:
+                        if self.stop_evt.is_set():
+                            break
+                        self.tried[rc["path"]] = time.time()
+                        self.status.emit(f"Scanning {rc['path']} …")
+                        st = indexer.scan_root(c, rc, cfg,
+                                               progress=lambda root, n: self.status.emit(f"Scanning {root}  {n:,} files"),
+                                               cancel=self.stop_evt.is_set)
+                        if st.get("skipped"):
+                            self.status.emit(f"{rc['path']} is not reachable, will retry later")
+                        else:
+                            self.finished.emit()
+                    if jobs:
+                        self.finished.emit()
+                except Exception:
+                    log.exception("scan loop error")
+                self.wake.wait(30); self.wake.clear()
+
+        def start(self):
+            self.thread.start()
+
+        def stop(self):
+            self.stop_evt.set(); self.wake.set()
+
+    scanner = ScanWorker()
+
+    def refresh_status():
+        try:
+            n = conn.execute("SELECT COUNT(*) FROM files WHERE deleted=0").fetchone()[0]
+            lasts = [float(db.get_meta(conn, "last_scan:" + f["path"], 0) or 0) for f in cfg["folders"] if f.get("enabled", True)]
+            last = max(lasts) if lasts else 0
+            when = dt.datetime.fromtimestamp(last).strftime("%d %b %H:%M") if last else "never"
+            window.set_index_status(f"{n:,} files indexed · last scan {when}")
+        except Exception:
+            log.exception("status refresh failed")
+
+    scanner.status.connect(window.set_index_status)
+    scanner.finished.connect(refresh_status)
+    scanner.finished.connect(lambda: window.isVisible() and window.run_search())
+    refresh_status()
+    scanner.start()
+
+    # ---- tray
+    tray = QSystemTrayIcon(icon)
+    tray.setToolTip("File finder")
+    menu = QMenu()
+    menu.addAction("Open finder", window.show_finder)
+    scan_menu = menu.addMenu("Scan now")
+    scan_menu.addAction("All folders", lambda: scanner.request())
+    for f in cfg["folders"]:
+        scan_menu.addAction(f["path"], lambda p=f["path"]: scanner.request(p))
+    menu.addSeparator()
+    pause_act = QAction("Pause clipboard capture for 1 hour", menu, checkable=True)
+
+    def toggle_pause(on):
+        watcher.pause(60) if on else watcher.resume()
+        window._update_status()
+    pause_act.toggled.connect(toggle_pause)
+    menu.addAction(pause_act)
+
+    def clear_clips():
+        n = notes.clear_clips(); tray.showMessage("File finder", f"Cleared {n} clipboard items", QSystemTrayIcon.Information, 2500)
+        window.run_search() if window.isVisible() else None
+    menu.addAction("Clear clipboard history", clear_clips)
+
+    def export_notes():
+        box = QMessageBox(QMessageBox.Warning, "Export notes", "The file will contain your secret notes as readable text.\nKeep it somewhere safe and delete it after use.", QMessageBox.Ok | QMessageBox.Cancel)
+        if box.exec() == QMessageBox.Ok:
+            path = str(APP_DIR / f"notes_export_{dt.date.today():%Y%m%d}.json")
+            try:
+                n = notes.export_json(path)
+                tray.showMessage("File finder", f"Exported {n} notes to {path}", QSystemTrayIcon.Information, 4000)
+            except OSError as e:
+                tray.showMessage("File finder", str(e), QSystemTrayIcon.Warning, 5000)
+    menu.addAction("Export notes…", export_notes)
+    menu.addSeparator()
+    def open_settings_dialog():
+        from . import settings_ui
+        window.hide()
+        settings_ui.open_settings(cfg, lambda: (scanner.stop(), app.exit(RESTART_CODE)))
+    window.settings_requested.connect(open_settings_dialog)
+    menu.addAction("Settings…", open_settings_dialog)
+    menu.addAction("Open settings file (advanced)", lambda: winutil.open_path(str(config.CONFIG_PATH)))
+    menu.addAction("Open logs folder", lambda: winutil.open_path(str(APP_DIR / "logs")))
+    menu.addAction("Restart (applies settings)", lambda: (scanner.stop(), app.exit(RESTART_CODE)))
+    menu.addAction("Quit", lambda: (scanner.stop(), app.exit(0)))
+    tray.setContextMenu(menu)
+    tray.activated.connect(lambda reason: window.toggle() if reason == QSystemTrayIcon.Trigger else None)
+    tray.show()
+
+    if config_error:
+        tray.showMessage("File finder", config_error + "\nUsing default settings until fixed.", QSystemTrayIcon.Warning, 8000)
+
+    # ---- hotkey
+    class HotkeyThread(QThread):
+        triggered = Signal()
+        failed = Signal(str)
+
+        def __init__(self, spec):
+            super().__init__()
+            self.spec, self.tid = spec, None
+
+        def run(self):
+            if not winutil.IS_WIN:
+                return
+            import ctypes
+            from ctypes import wintypes
+            u, k = winutil.user32, winutil.kernel32
+            try:
+                mods, vk = winutil.parse_hotkey(self.spec)
+            except ValueError as e:
+                self.failed.emit(str(e)); return
+            self.tid = k.GetCurrentThreadId()
+            if not u.RegisterHotKey(None, 1, mods | 0x4000, vk):
+                self.failed.emit(self.spec); return
+            msg = wintypes.MSG()
+            while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == 0x0312:
+                    self.triggered.emit()
+            u.UnregisterHotKey(None, 1)
+
+        def stop(self):
+            if winutil.IS_WIN and self.tid:
+                winutil.user32.PostThreadMessageW(self.tid, 0x0012, 0, 0)
+            self.wait(1000)
+
+    hk = {"thread": None}
+
+    def start_hotkey(spec, fallback):
+        t = HotkeyThread(spec)
+        t.triggered.connect(window.toggle)
+        def failed(what):
+            if fallback:
+                tray.showMessage("File finder", f"{what} is already used by another program (PowerToys Run uses Alt+Space). Using {fallback} instead. Change \"hotkey\" in config.json to choose your own.", QSystemTrayIcon.Warning, 9000)
+                start_hotkey(fallback, None)
+            else:
+                tray.showMessage("File finder", f"Could not register the hotkey {what}. Open the finder from the tray icon instead.", QSystemTrayIcon.Warning, 9000)
+        t.failed.connect(failed)
+        t.start()
+        hk["thread"] = t
+
+    start_hotkey(cfg["hotkey"], cfg.get("hotkey_fallback"))
+
+    # ---- optional mouse trigger (Ctrl + middle click), needs pynput
+    if cfg.get("mouse_trigger") == "ctrl+middle":
+        try:
+            from pynput import mouse
+
+            class MouseBridge(QObject):
+                hit = Signal()
+            bridge = MouseBridge(); bridge.hit.connect(window.toggle)
+
+            def on_click(x, y, button, pressed):
+                if pressed and button == mouse.Button.middle and winutil.ctrl_is_down():
+                    bridge.hit.emit()
+            listener = mouse.Listener(on_click=on_click); listener.daemon = True; listener.start()
+        except Exception:
+            log.exception("mouse trigger unavailable; install pynput")
+
+    # ---- single instance: another launch asks us to show the window
+    def new_connection():
+        s = server.nextPendingConnection()
+        s.waitForReadyRead(200)
+        window.show_finder()
+    server.newConnection.connect(new_connection)
+
+    # ---- housekeeping
+    hourly = QTimer(); hourly.timeout.connect(notes.purge_expired); hourly.start(3600 * 1000)
+
+    code = app.exec()
+    scanner.stop()
+    if hk["thread"]:
+        hk["thread"].stop()
+    log.info("exit code %s", code)
+    return code
