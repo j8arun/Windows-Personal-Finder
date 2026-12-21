@@ -5,7 +5,8 @@
       "source": "local",
       "schedule": "daily 19:15",
       "read_text": true,
-      "enabled": true
+      "enabled": true,
+      "watch": true
     },
     {
       "path": "Z:\\",
@@ -47,8 +48,7 @@
   "notes_db": "notes.db",
   "year_start_month": 1,
   "week_starts_on": "monday",
-  "hotkey": "alt+space",
-  "hotkey_fallback": "ctrl+alt+space",
+  "hotkey": "win+1",
   "mouse_trigger": "",
   "run_missed_scans": true,
   "hash_max_mb": 200,
@@ -86,5 +86,8 @@
   "show_week_badge": true,
   "index_folders": true,
   "folder_rows": 3,
-  "picked_folders": []
+  "picked_folders": [],
+  "watch_changes": true,
+  "watch_delay_seconds": 2,
+  "config_version": 2
 }

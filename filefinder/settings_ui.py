@@ -123,22 +123,26 @@ class SettingsDialog(QDialog):
         lay = self._page("Folders")
         lay.addWidget(self._hint("Only these folders are indexed. Local drives are checked more carefully for changes; "
                                  "network drives are quicker to scan. Schedules: daily 19:15, weekly fri 19:30, hourly, manual."))
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["On", "Folder or drive", "Type", "Schedule", "Read text"])
+        self.watch_on = QCheckBox("Watch local folders for changes, so new and changed files show within seconds")
+        lay.addWidget(self.watch_on)
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["On", "Folder or drive", "Type", "Schedule", "Read text", "Watch"])
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(1, QHeaderView.Stretch)
-        for c in (0, 2, 3, 4):
+        for c in (0, 2, 3, 4, 5):
             h.setSectionResizeMode(c, QHeaderView.ResizeToContents)
         lay.addWidget(self.table, 1)
+        lay.addWidget(self._hint("Watch works on local drives only. Network drives (Z:, Y:) are never watched and keep their schedule. "
+                                 "The scheduled scan still runs on watched folders, as a backup."))
         row = QHBoxLayout()
         add = QPushButton("Add folder…"); add.clicked.connect(self._add_folder)
         rem = QPushButton("Remove selected"); rem.clicked.connect(self._remove_folder)
         row.addWidget(add); row.addWidget(rem); row.addStretch(1)
         lay.addLayout(row)
 
-    def _add_row(self, path="", source="local", sched="daily 19:15", read_text=True, enabled=True):
+    def _add_row(self, path="", source="local", sched="daily 19:15", read_text=True, enabled=True, watch=None):
         r = self.table.rowCount(); self.table.insertRow(r)
         on = QCheckBox(); on.setChecked(enabled)
         wrap = QWidget(); wl = QHBoxLayout(wrap); wl.setContentsMargins(10, 0, 0, 0); wl.addWidget(on)
@@ -151,6 +155,20 @@ class SettingsDialog(QDialog):
         rt = QCheckBox(); rt.setChecked(read_text)
         wrap2 = QWidget(); w2 = QHBoxLayout(wrap2); w2.setContentsMargins(16, 0, 0, 0); w2.addWidget(rt)
         self.table.setCellWidget(r, 4, wrap2)
+        wt = QCheckBox(); wt.setChecked(bool(watch if watch is not None else True))
+        wrap3 = QWidget(); w3 = QHBoxLayout(wrap3); w3.setContentsMargins(16, 0, 0, 0); w3.addWidget(wt)
+        self.table.setCellWidget(r, 5, wrap3)
+        wt.setProperty("wanted", wt.isChecked())
+
+        def follow_type(kind, box=wt):
+            local = kind == "local"
+            if not local and box.isEnabled():
+                box.setProperty("wanted", box.isChecked())
+            box.setEnabled(local)
+            box.setChecked(bool(box.property("wanted")) if local else False)
+            box.setToolTip("" if local else "Network drives are not watched; they keep their schedule")
+        typ.currentTextChanged.connect(follow_type)
+        follow_type(typ.currentText())
         self.table.setRowHeight(r, 38)
 
     def _add_folder(self):
@@ -181,6 +199,7 @@ class SettingsDialog(QDialog):
                 "schedule": sched,
                 "read_text": self.table.cellWidget(r, 4).findChild(QCheckBox).isChecked(),
                 "enabled": self.table.cellWidget(r, 0).findChild(QCheckBox).isChecked(),
+                "watch": self.table.cellWidget(r, 5).findChild(QCheckBox).isChecked(),
             })
         return out
 
@@ -326,14 +345,13 @@ class SettingsDialog(QDialog):
     def _tab_keys(self):
         lay = self._page("Shortcuts")
         form = QFormLayout(); form.setSpacing(10)
-        self.hotkey = QLineEdit(); self.hotkey.setPlaceholderText("alt+space")
+        self.hotkey = QLineEdit(); self.hotkey.setPlaceholderText("win+1")
         form.addRow("Open the finder", self.hotkey)
-        self.hotkey2 = QLineEdit(); self.hotkey2.setPlaceholderText("ctrl+alt+space")
-        form.addRow("Backup shortcut", self.hotkey2)
         self.mouse = QComboBox(); self.mouse.addItems(["off", "ctrl+middle"])
         form.addRow("Mouse trigger", self.mouse)
         lay.addLayout(form)
-        lay.addWidget(self._hint("Write shortcuts like alt+space, ctrl+alt+f or win+shift+f. The backup is used if the first one is taken by another program. "
+        lay.addWidget(self._hint("Write shortcuts like win+1, alt+space or ctrl+alt+f. The finder takes the shortcut over even when Windows "
+                                 "or another program uses it: win+1 then opens the finder instead of the first app pinned on the taskbar. "
                                  "The mouse trigger needs the optional pynput package."))
         lay.addStretch(1)
 
@@ -341,7 +359,9 @@ class SettingsDialog(QDialog):
     def _load(self, c: dict):
         self.table.setRowCount(0)
         for f in c["folders"]:
-            self._add_row(f.get("path", ""), f.get("source", "local"), f.get("schedule", "daily 19:15"), f.get("read_text", True), f.get("enabled", True))
+            self._add_row(f.get("path", ""), f.get("source", "local"), f.get("schedule", "daily 19:15"), f.get("read_text", True), f.get("enabled", True),
+                          f.get("watch", True))
+        self.watch_on.setChecked(bool(c.get("watch_changes", True)))
         self.picked.setRowCount(0)
         for f in c.get("picked_folders", []) or []:
             if isinstance(f, str):
@@ -366,7 +386,7 @@ class SettingsDialog(QDialog):
         self.clip_on.setChecked(bool(cl.get("enabled", True))); self.keep_days.setValue(int(cl.get("keep_days", 30)))
         self.min_chars.setValue(int(cl.get("min_chars", 4))); self.skip_apps.setPlainText("\n".join(cl.get("skip_apps", [])))
         self.secret_secs.setValue(int(c.get("secret_clipboard_seconds", 20)))
-        self.hotkey.setText(str(c.get("hotkey", "alt+space"))); self.hotkey2.setText(str(c.get("hotkey_fallback", "ctrl+alt+space")))
+        self.hotkey.setText(str(c.get("hotkey", "win+1")))
         self.mouse.setCurrentText("ctrl+middle" if c.get("mouse_trigger") else "off")
 
     def _reset(self):
@@ -375,15 +395,13 @@ class SettingsDialog(QDialog):
 
     def collect(self) -> dict:
         """Values from the form, in config.json shape. Raises ValueError with a readable message."""
-        for name, edit in (("Open the finder", self.hotkey), ("Backup shortcut", self.hotkey2)):
-            text = edit.text().strip()
-            if text:
-                try:
-                    winutil.parse_hotkey(text)
-                except Exception:
-                    raise ValueError(f"{name}: '{text}' is not a shortcut I can read. Try alt+space.")
-        if not self.hotkey.text().strip():
-            raise ValueError("Open the finder: please enter a shortcut, for example alt+space.")
+        text = self.hotkey.text().strip()
+        if not text:
+            raise ValueError("Open the finder: please enter a shortcut, for example win+1.")
+        try:
+            winutil.parse_hotkey(text)
+        except Exception:
+            raise ValueError(f"Open the finder: '{text}' is not a shortcut I can read. Try win+1.")
         cols = {"local": self.col_local.isChecked(), "network": self.col_net.isChecked(), "notes": self.col_notes.isChecked()}
         if not any(cols.values()):
             raise ValueError("Keep at least one column switched on.")
@@ -411,7 +429,7 @@ class SettingsDialog(QDialog):
             },
             "secret_clipboard_seconds": self.secret_secs.value(),
             "hotkey": self.hotkey.text().strip(),
-            "hotkey_fallback": self.hotkey2.text().strip(),
+            "watch_changes": self.watch_on.isChecked(),
             "mouse_trigger": "ctrl+middle" if self.mouse.currentText() == "ctrl+middle" else "",
             "picked_folders": self._picked_out(),
             "show_week_badge": self.week_badge.isChecked(),
@@ -425,7 +443,7 @@ class SettingsDialog(QDialog):
         except ValueError as e:
             self.msg.setText(str(e)); return
         try:
-            config.update_user_file(new, self.path)
+            config.update_user_file(new, self.path, remove=config.OLD_KEYS)
         except OSError as e:
             self.msg.setText(f"Could not write {self.path.name}: {e}"); return
         log.info("settings saved")

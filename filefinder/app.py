@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-from . import __version__, config, db, indexer, schedule, search, winutil
+from . import __version__, config, db, indexer, schedule, search, watcher as live, winutil
 from .config import APP_DIR
 
 log = logging.getLogger("app")
@@ -99,6 +99,7 @@ def run_worker() -> int:
             super().__init__()
             self.stop_evt, self.wake, self.q = threading.Event(), threading.Event(), queue.Queue()
             self.tried = {}
+            self.busy = set()  # roots being scanned right now; the change watcher waits for them
             self.thread = threading.Thread(target=self.loop, daemon=True, name="scanner")
 
         def request(self, path=None):
@@ -127,9 +128,13 @@ def run_worker() -> int:
                             break
                         self.tried[rc["path"]] = time.time()
                         self.status.emit(f"Scanning {rc['path']} …")
-                        st = indexer.scan_root(c, rc, cfg,
-                                               progress=lambda root, n: self.status.emit(f"Scanning {root}  {n:,} files"),
-                                               cancel=self.stop_evt.is_set)
+                        self.busy.add(rc["path"])
+                        try:
+                            st = indexer.scan_root(c, rc, cfg,
+                                                   progress=lambda root, n: self.status.emit(f"Scanning {root}  {n:,} files"),
+                                                   cancel=self.stop_evt.is_set)
+                        finally:
+                            self.busy.discard(rc["path"])
                         if st.get("skipped"):
                             self.status.emit(f"{rc['path']} is not reachable, will retry later")
                         else:
@@ -148,6 +153,13 @@ def run_worker() -> int:
 
     scanner = ScanWorker()
 
+    # ---- live updates for local drives (0.1.5)
+    class LiveBridge(QObject):
+        changed = Signal()
+    live_bridge = LiveBridge()
+    watch = live.LiveWatcher(cfg, busy=lambda: set(scanner.busy), on_changed=live_bridge.changed.emit,
+                             request_scan=scanner.request)
+
     def refresh_status():
         try:
             n = conn.execute("SELECT COUNT(*) FROM files WHERE deleted=0 AND kind='file'").fetchone()[0]
@@ -156,15 +168,20 @@ def run_worker() -> int:
             last = max(lasts) if lasts else 0
             when = dt.datetime.fromtimestamp(last).strftime("%d %b %H:%M") if last else "never"
             what = f"{n:,} files" + (f", {nd:,} folders" if nd else "")
-            window.set_index_status(f"{what} indexed · last scan {when}")
+            watching = watch.watched()
+            live_txt = (" · live: " + ", ".join(p.rstrip("\\") for p in watching)) if watching else ""
+            window.set_index_status(f"{what} indexed · last scan {when}{live_txt}")
         except Exception:
             log.exception("status refresh failed")
 
     scanner.status.connect(window.set_index_status)
     scanner.finished.connect(refresh_status)
     scanner.finished.connect(lambda: window.isVisible() and window.run_search())
-    refresh_status()
+    live_bridge.changed.connect(refresh_status)
+    live_bridge.changed.connect(lambda: window.isVisible() and window.run_search())
     scanner.start()
+    live_off = watch.start()
+    refresh_status()
 
     # ---- tray
     tray = QSystemTrayIcon(icon)
@@ -216,13 +233,21 @@ def run_worker() -> int:
     tray.activated.connect(lambda reason: window.toggle() if reason == QSystemTrayIcon.Trigger else None)
     tray.show()
 
+    if live_off and live_off != "off":
+        log.warning("live updates are off: %s", live_off)
+        tray.showMessage("File finder", f"Live updates are off because {live_off}. New files show after the next scan.", QSystemTrayIcon.Warning, 9000)
+
     if config_error:
         tray.showMessage("File finder", config_error + "\nUsing default settings until fixed.", QSystemTrayIcon.Warning, 8000)
 
     # ---- hotkey
     class HotkeyThread(QThread):
+        """Owns the shortcut. Shortcuts with Win (like the default win+1) and any shortcut another
+        program already holds are taken with a keyboard hook, which swallows the keys so Windows
+        and the other program do not act on them."""
         triggered = Signal()
         failed = Signal(str)
+        taken = Signal(str)
 
         def __init__(self, spec):
             super().__init__()
@@ -236,16 +261,33 @@ def run_worker() -> int:
             u, k = winutil.user32, winutil.kernel32
             try:
                 mods, vk = winutil.parse_hotkey(self.spec)
+                use_hook = winutil.needs_hook(self.spec)
             except ValueError as e:
                 self.failed.emit(str(e)); return
             self.tid = k.GetCurrentThreadId()
-            if not u.RegisterHotKey(None, 1, mods | 0x4000, vk):
-                self.failed.emit(self.spec); return
+            hook = None
+            registered = False
+            if not use_hook:
+                registered = bool(u.RegisterHotKey(None, 1, mods | 0x4000, vk))
+            if not registered:
+                hook = winutil.KeyboardHook(self.spec, self.triggered.emit)
+                if not hook.install():
+                    log.error("keyboard hook for %s failed, error %s", self.spec, ctypes.get_last_error())
+                    self.failed.emit(self.spec); return
+                self.taken.emit(self.spec)
+                u.SetTimer(None, 0, 5 * 60 * 1000, None)  # WM_TIMER every 5 minutes: put the hook back
+            log.info("shortcut %s ready (%s)", self.spec, "keyboard hook" if hook else "RegisterHotKey")
             msg = wintypes.MSG()
             while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                if msg.message == 0x0312:
+                if msg.message == 0x0312:  # WM_HOTKEY
                     self.triggered.emit()
-            u.UnregisterHotKey(None, 1)
+                elif msg.message == 0x0113 and hook is not None:  # WM_TIMER
+                    if not hook.reinstall():
+                        log.error("could not put the keyboard hook back")
+            if hook is not None:
+                hook.uninstall()
+            if registered:
+                u.UnregisterHotKey(None, 1)
 
         def stop(self):
             if winutil.IS_WIN and self.tid:
@@ -254,20 +296,16 @@ def run_worker() -> int:
 
     hk = {"thread": None}
 
-    def start_hotkey(spec, fallback):
+    def start_hotkey(spec):
         t = HotkeyThread(spec)
         t.triggered.connect(window.toggle)
-        def failed(what):
-            if fallback:
-                tray.showMessage("File finder", f"{what} is already used by another program (PowerToys Run uses Alt+Space). Using {fallback} instead. Change \"hotkey\" in config.json to choose your own.", QSystemTrayIcon.Warning, 9000)
-                start_hotkey(fallback, None)
-            else:
-                tray.showMessage("File finder", f"Could not register the hotkey {what}. Open the finder from the tray icon instead.", QSystemTrayIcon.Warning, 9000)
-        t.failed.connect(failed)
+        t.failed.connect(lambda what: tray.showMessage(
+            "File finder", f"Could not take the shortcut {what}. Open the finder from the tray icon, "
+            "or choose another shortcut in Settings, on the Shortcuts tab.", QSystemTrayIcon.Warning, 12000))
         t.start()
         hk["thread"] = t
 
-    start_hotkey(cfg["hotkey"], cfg.get("hotkey_fallback"))
+    start_hotkey(cfg["hotkey"])
 
     # ---- optional mouse trigger (Ctrl + middle click), needs pynput
     if cfg.get("mouse_trigger") == "ctrl+middle":
@@ -297,6 +335,7 @@ def run_worker() -> int:
 
     code = app.exec()
     scanner.stop()
+    watch.stop()
     if hk["thread"]:
         hk["thread"].stop()
     log.info("exit code %s", code)

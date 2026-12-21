@@ -81,3 +81,28 @@ def test_opens_on_named_tab(qapp, tmp_path):
     p = tmp_path / "config.json"; p.write_text("{}")
     d = SettingsDialog(config.load_config(p), p, tab="Picked folders")
     assert d.tabs.tabText(d.tabs.currentIndex()) == "Picked folders"
+
+
+def test_watch_switches_and_single_shortcut(qapp, tmp_path):
+    d, p = make(tmp_path, {"hotkey": "alt+space", "hotkey_fallback": "ctrl+alt+space", "folders": [
+        {"path": "F:\\", "source": "local", "schedule": "daily 19:15"},
+        {"path": "Z:\\", "source": "network", "schedule": "weekly fri 19:30", "watch": True}]})
+    assert d.hotkey.text() == "win+1"
+    watch_f = d.table.cellWidget(0, 5).findChild(type(d.watch_on))
+    watch_z = d.table.cellWidget(1, 5).findChild(type(d.watch_on))
+    assert watch_f.isChecked() and watch_f.isEnabled()
+    assert not watch_z.isChecked() and not watch_z.isEnabled()  # network drives are never watched
+    d.table.cellWidget(0, 2).setCurrentText("network")
+    assert not watch_f.isChecked()
+    d.table.cellWidget(0, 2).setCurrentText("local")
+    assert watch_f.isChecked()  # back on as it was
+    watch_f.setChecked(False)
+    d.watch_on.setChecked(False)
+    d.hotkey.setText("win+2")
+    d._save()
+    out = json.loads(p.read_text())
+    assert out["folders"][0]["watch"] is False and out["folders"][1]["watch"] is False
+    assert out["watch_changes"] is False and out["hotkey"] == "win+2" and "hotkey_fallback" not in out
+    d.hotkey.setText("")
+    with pytest.raises(ValueError):
+        d.collect()

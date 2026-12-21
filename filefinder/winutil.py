@@ -44,6 +44,9 @@ if IS_WIN:
     user32.BringWindowToTop.argtypes = [wintypes.HWND]
     user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
     user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+    user32.SetTimer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
+    user32.SetTimer.restype = ctypes.c_size_t
 
 
 # ---- secrets: encrypted with the Windows login (DPAPI) --------------------
@@ -219,3 +222,127 @@ def parse_hotkey(spec: str):
 
 def ctrl_is_down() -> bool:
     return bool(IS_WIN and (user32.GetAsyncKeyState(0x11) & 0x8000))
+
+
+# ---- taking over a shortcut Windows already uses (0.1.5) ------------------
+# Windows keeps Win + number for the taskbar, so RegisterHotKey cannot have Win+1.
+# A low-level keyboard hook sees the key before Windows acts on it and can swallow it.
+
+VK_GROUPS = {
+    0x8: (0x5B, 0x5C),        # win: left, right
+    0x2: (0x11, 0xA2, 0xA3),  # ctrl
+    0x1: (0x12, 0xA4, 0xA5),  # alt
+    0x4: (0x10, 0xA0, 0xA1),  # shift
+}
+MODIFIER_VKS = {vk for group in VK_GROUPS.values() for vk in group}
+MASK_VK = 0xE8  # an unassigned key: tapping it while Win is held stops the Start menu opening on release
+LLKHF_INJECTED = 0x10
+
+
+def needs_hook(spec: str) -> bool:
+    """Shortcuts with Win are taken with the keyboard hook straight away (Windows owns most of them)."""
+    mods, _ = parse_hotkey(spec)
+    return bool(mods & MOD["win"])
+
+
+class HotkeyMatcher:
+    """Decides, key by key, what the keyboard hook does. No Windows calls, so it can be tested.
+
+    is_down(vk) tells whether a key is held right now (GetAsyncKeyState on Windows).
+    feed() returns (swallow, fire, mask): swallow hides the key from Windows and other
+    programs, fire opens the finder, mask taps MASK_VK so releasing Win does not open Start."""
+
+    def __init__(self, spec: str, is_down):
+        self.mods, self.vk = parse_hotkey(spec)
+        self.is_down = is_down
+        self.held = False
+
+    def mods_match(self) -> bool:
+        for bit, vks in VK_GROUPS.items():
+            down = any(self.is_down(v) for v in vks)
+            if down != bool(self.mods & bit):
+                return False
+        return True
+
+    def feed(self, vk: int, down: bool, injected: bool = False):
+        if injected or vk != self.vk:
+            return False, False, False
+        if down:
+            if self.held:
+                return True, False, False  # key repeat while held
+            if self.mods_match():
+                self.held = True
+                return True, True, bool(self.mods & (MOD["win"] | MOD["alt"]))
+            return False, False, False
+        if self.held:  # key up of the shortcut we took
+            self.held = False
+            return True, False, False
+        return False, False, False
+
+
+def async_is_down(vk: int) -> bool:
+    return bool(IS_WIN and (user32.GetAsyncKeyState(vk) & 0x8000))
+
+
+def tap_mask_key() -> None:
+    if IS_WIN:
+        user32.keybd_event(MASK_VK, 0, 0, 0)
+        user32.keybd_event(MASK_VK, 0, 2, 0)  # KEYEVENTF_KEYUP
+
+
+class KeyboardHook:
+    """WH_KEYBOARD_LL hook for one shortcut. install() and the message loop must run on the same thread."""
+
+    def __init__(self, spec: str, on_fire):
+        self.matcher = HotkeyMatcher(spec, async_is_down)
+        self.on_fire = on_fire
+        self.handle = None
+        self._proc = None
+
+    def install(self) -> bool:
+        if not IS_WIN:
+            return False
+        LRESULT = ctypes.c_ssize_t
+
+        class KBDLLHOOKSTRUCT(ctypes.Structure):
+            _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
+                        ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+        HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+        user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+        user32.SetWindowsHookExW.restype = ctypes.c_void_p
+        user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+        user32.CallNextHookEx.restype = LRESULT
+        user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+        kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+
+        def proc(code, wparam, lparam):
+            try:
+                if code == 0:
+                    k = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                    down = wparam in (0x100, 0x104)  # WM_KEYDOWN, WM_SYSKEYDOWN
+                    swallow, fire, mask = self.matcher.feed(int(k.vkCode), down, bool(k.flags & LLKHF_INJECTED))
+                    if fire:
+                        if mask:
+                            tap_mask_key()
+                        self.on_fire()
+                    if swallow:
+                        return 1
+            except Exception:
+                log.exception("keyboard hook error")
+            return user32.CallNextHookEx(None, code, wparam, lparam)
+
+        self._proc = HOOKPROC(proc)  # keep a reference or Python frees it
+        self.handle = user32.SetWindowsHookExW(13, self._proc, kernel32.GetModuleHandleW(None), 0)  # WH_KEYBOARD_LL
+        return bool(self.handle)
+
+    def reinstall(self) -> bool:
+        """Windows drops a hook that once answered too slowly, without telling anyone; putting it back now and then keeps it alive."""
+        self.uninstall()
+        return self.install()
+
+    def uninstall(self):
+        if IS_WIN and self.handle:
+            user32.UnhookWindowsHookEx(self.handle)
+        self.handle = None

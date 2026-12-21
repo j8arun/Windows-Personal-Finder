@@ -3,5 +3,6 @@ python-pptx>=0.6.21
 openpyxl>=3.1
 python-docx>=1.1
 pypdf>=4.0
+watchdog>=4.0
 # optional, only for the Ctrl + middle click trigger:
 # pynput>=1.7

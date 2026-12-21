@@ -3,6 +3,14 @@
 One pop-up window that searches your files, your own notes and your clipboard history together.
 Files are indexed in the background, so search results appear in milliseconds.
 
+## New in 0.1.5
+
+- **Live updates on local drives:** new, saved, renamed and deleted files and folders on F: (and any other local folder) show in search within a few seconds. No more waiting for the 19:15 scan. Network drives (Z:, Y:) are not watched and keep their weekly scan. The scheduled scans stay as a backup. The bottom line says which drives are live, for example "live: F:".
+- Switch it in Settings, Folders: "Watch local folders for changes" turns it all on or off, and the Watch column does it per folder. Network folders cannot be watched.
+- **Win + 1 opens the finder.** It takes Win + 1 over from Windows, so the first app pinned on your taskbar no longer opens with it (Win + 2 to 9 still work). The backup shortcut is gone. Change it in Settings, Shortcuts.
+- Needs one new package, watchdog. Run `setup_packages.bat` once (or `build_exe.bat`, which includes it). Without it, File finder still runs and says live updates are off.
+- The zip has no config.json any more, so unzipping it over your folder keeps your settings, index and notes.
+
 ## New in 0.1.4
 
 - **Week number:** a small W51-style badge at the right of the bottom bar, next to the indexed time. Hover it for the dates of the week. It follows "Week starts on" (Monday gives ISO weeks). Switch it off in Settings, Appearance.
@@ -24,10 +32,10 @@ Files are indexed in the background, so search results appear in milliseconds.
 4. Double-click `setup_packages.bat` (installs the packages once, needs the proxy to allow pip).
 5. Double-click `run_from_source.bat`. A tray icon with an F appears near the clock.
 6. Wait for the first scan. The window's bottom line shows progress. F: is quick, Z: and Y: take longer.
-7. Press **Alt + Space** (or click the tray icon) and start typing.
+7. Press **Win + 1** (or click the tray icon) and start typing.
 
-If Alt + Space is taken (PowerToys Run uses it), the app switches to **Ctrl + Alt + Space** and tells you.
-Change the shortcut in Settings, on the Shortcuts tab, or move PowerToys Run to another shortcut.
+Win + 1 is taken over from Windows, which normally uses it for the first app pinned on the taskbar.
+Change the shortcut in Settings, on the Shortcuts tab. If a shortcut cannot be taken at all, a tray message says so.
 
 ## Turning it into an exe
 
@@ -45,7 +53,7 @@ Open with the ⚙ button, Ctrl+, or the tray menu. Folders and schedules, which 
 
 | Key | Does |
 |---|---|
-| Alt + Space | open or hide the finder |
+| Win + 1 | open or hide the finder |
 | type anywhere | search (the box always has focus) |
 | Up, Down, PgUp, PgDn, Home, End | move through results |
 | Tab, Shift + Tab | next or previous column (when a column is expanded, it opens that column) |
@@ -89,7 +97,7 @@ Open with the ⚙ button, Ctrl+, or the tray menu. Folders and schedules, which 
 ## What "version" means here
 
 Each time a file's size or modified time changes, a new version is recorded (local drives also compare content,
-so just opening and saving the same content does not count). `v6` on a row means the sixth recorded version.
+so just opening and saving the same content does not count). On a watched drive, saves within an hour of each other count as one version. `v6` on a row means the sixth recorded version.
 Files in the same folder with names like `_v2`, `_final`, `(1)`, `20261215` are grouped, with the newest shown
 and "+2 older" beside it. Ctrl + H lists the history and similar files anywhere on your drives.
 Network drives are not hashed (30 TB would take days), so only size and date are compared there.
@@ -110,7 +118,10 @@ Network drives are not hashed (30 TB would take days), so only size and date are
 
 ## If something is wrong
 
-- No window on Alt + Space: read the tray message, or try the tray icon, then check `logs\finder.log`.
+- No window on Win + 1: read the tray message, or try the tray icon, then check `logs\finder.log`.
+  Win + 1 does not reach File finder while a program running as administrator is in front.
+- A new file on F: does not show: check the bottom line says "live: F:". If it does not, check Settings, Folders,
+  and look for "watching" in `logs\finder.log`. Tray, Scan now, always works.
 - "pip" blocked: tell me, I can prepare an offline package folder.
 - A network drive is empty: check that Z: is connected in Explorer first. A scan of an unreachable drive is
   skipped and never deletes what was indexed before.

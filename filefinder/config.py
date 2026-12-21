@@ -20,7 +20,7 @@ CONFIG_PATH = APP_DIR / "config.json"
 
 DEFAULTS = {
     "folders": [
-        {"path": "F:\\", "source": "local", "schedule": "daily 19:15", "read_text": True, "enabled": True},
+        {"path": "F:\\", "source": "local", "schedule": "daily 19:15", "read_text": True, "enabled": True, "watch": True},
         {"path": "Z:\\", "source": "network", "schedule": "weekly fri 19:30", "read_text": False, "enabled": True},
         {"path": "Y:\\", "source": "network", "schedule": "weekly fri 19:30", "read_text": False, "enabled": True},
     ],
@@ -30,8 +30,7 @@ DEFAULTS = {
     "notes_db": "notes.db",
     "year_start_month": 1,
     "week_starts_on": "monday",
-    "hotkey": "alt+space",
-    "hotkey_fallback": "ctrl+alt+space",
+    "hotkey": "win+1",
     "mouse_trigger": "",
     "run_missed_scans": True,
     "hash_max_mb": 200,
@@ -57,7 +56,13 @@ DEFAULTS = {
     "index_folders": True,
     "folder_rows": 3,
     "picked_folders": [],
+    "watch_changes": True,
+    "watch_delay_seconds": 2,
+    "config_version": 2,
 }
+
+CONFIG_VERSION = 2
+OLD_KEYS = ("hotkey_fallback",)  # settings that 0.1.5 no longer uses
 
 
 class ConfigError(Exception):
@@ -86,11 +91,37 @@ def load_config(path: Path = None) -> dict:
         user = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as e:
         raise ConfigError(f"config.json has a mistake on line {e.lineno}, column {e.colno}: {e.msg}")
+    if isinstance(user, dict) and migrate(user):
+        try:
+            tmp = path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(user, indent=2), encoding="utf-8")
+            tmp.replace(path)
+        except OSError:
+            pass  # still runs with the migrated values, tries again next start
     cfg = _merge(DEFAULTS, user)
     # a user-supplied folders list replaces the default list entirely
     if "folders" in user:
         cfg["folders"] = user["folders"]
     return _finish(cfg, path.parent)
+
+
+def migrate(user: dict) -> bool:
+    """Bring a config.json written by an older version up to date. Returns True when it changed.
+
+    Version 2 (0.1.5): the shortcut becomes Win+1, which takes over Windows' own Win+1,
+    and the backup shortcut is gone."""
+    if int(user.get("config_version", 1) or 1) >= CONFIG_VERSION:
+        return False
+    user["hotkey"] = "win+1"
+    for k in OLD_KEYS:
+        user.pop(k, None)
+    user["config_version"] = CONFIG_VERSION
+    return True
+
+
+def watches(folder: dict) -> bool:
+    """True when this folder should be watched for changes: local folders only, on unless switched off."""
+    return folder.get("source", "local") == "local" and bool(folder.get("watch", True)) and bool(folder.get("enabled", True))
 
 
 def default_config(base: Path = None) -> dict:
@@ -106,9 +137,10 @@ def _finish(cfg: dict, base: Path) -> dict:
     return cfg
 
 
-def update_user_file(updates: dict, path: Path = None) -> None:
+def update_user_file(updates: dict, path: Path = None, remove=()) -> None:
     """Write some keys into config.json, keeping every other key the user has.
-    Dict values are merged one level deep (so "clipboard" keeps its other keys)."""
+    Dict values are merged one level deep (so "clipboard" keeps its other keys).
+    Keys in remove are taken out."""
     path = Path(path) if path else CONFIG_PATH
     try:
         user = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -121,6 +153,8 @@ def update_user_file(updates: dict, path: Path = None) -> None:
             user[k].update(v)
         else:
             user[k] = v
+    for k in remove:
+        user.pop(k, None)
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(user, indent=2), encoding="utf-8")
     tmp.replace(path)
