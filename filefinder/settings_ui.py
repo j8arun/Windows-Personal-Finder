@@ -10,12 +10,12 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QFontComboBox, QFormLayout, QHBoxLayout,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFontComboBox, QFormLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget,
     QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from . import config, schedule, winutil
+from . import config, schedule, usn_service as usnsvc, winutil
 
 log = logging.getLogger("settings")
 
@@ -125,6 +125,20 @@ class SettingsDialog(QDialog):
                                  "network drives are quicker to scan. Schedules: daily 19:15, weekly fri 19:30, hourly, manual."))
         self.watch_on = QCheckBox("Watch local folders for changes, so new and changed files show within seconds")
         lay.addWidget(self.watch_on)
+        live = QHBoxLayout()
+        live.addWidget(QLabel("Live updates with"))
+        self.live_mode = QComboBox()
+        self.live_mode.addItem("Watchdog (built in)", "watchdog")
+        self.live_mode.addItem("USN journal (File finder service)", "usn")
+        live.addWidget(self.live_mode)
+        live.addSpacing(10)
+        self.svc_status = QLabel(""); self.svc_status.setObjectName("hint")
+        live.addWidget(self.svc_status, 1)
+        self.svc_install = QPushButton("Install service…"); self.svc_install.clicked.connect(self._install_service)
+        self.svc_remove = QPushButton("Remove service…"); self.svc_remove.clicked.connect(self._remove_service)
+        live.addWidget(self.svc_install); live.addWidget(self.svc_remove)
+        lay.addLayout(live)
+        self.watch_on.toggled.connect(lambda on: self.live_mode.setEnabled(on))
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(["On", "Folder or drive", "Type", "Schedule", "Read text", "Watch"])
         self.table.verticalHeader().setVisible(False)
@@ -135,7 +149,10 @@ class SettingsDialog(QDialog):
             h.setSectionResizeMode(c, QHeaderView.ResizeToContents)
         lay.addWidget(self.table, 1)
         lay.addWidget(self._hint("Watch works on local drives only. Network drives (Z:, Y:) are never watched and keep their schedule. "
-                                 "The scheduled scan still runs on watched folders, as a backup."))
+                                 "The scheduled scan still runs on watched folders, as a backup. The USN journal reads the drive's own "
+                                 "change log through a small Windows service, like Everything does, and also catches changes made "
+                                 "while File finder was closed. Installing it asks for administrator rights once. Without the service, "
+                                 "File finder uses watchdog by itself."))
         row = QHBoxLayout()
         add = QPushButton("Add folder…"); add.clicked.connect(self._add_folder)
         rem = QPushButton("Remove selected"); rem.clicked.connect(self._remove_folder)
@@ -170,6 +187,42 @@ class SettingsDialog(QDialog):
         typ.currentTextChanged.connect(follow_type)
         follow_type(typ.currentText())
         self.table.setRowHeight(r, 38)
+
+    # ---- the File finder service (0.1.6)
+    def _refresh_service(self):
+        try:
+            self.svc_state = usnsvc.service_state()
+        except Exception:
+            log.exception("service state")
+            self.svc_state = "missing"
+        self.svc_status.setText("Service: " + usnsvc.STATE_TEXT.get(self.svc_state, self.svc_state))
+        usable = self.svc_state not in ("notwindows", "nopywin32")
+        installed = self.svc_state in ("running", "old", "stopped")
+        self.svc_install.setEnabled(usable)
+        self.svc_install.setText("Update service…" if self.svc_state == "old" else
+                                 "Start service…" if self.svc_state == "stopped" else "Install service…")
+        self.svc_install.setVisible(self.svc_state != "running")
+        self.svc_remove.setEnabled(usable and installed)
+        self.svc_remove.setVisible(installed)
+
+    def _install_service(self):
+        self.msg.setText("Waiting for the administrator prompt…")
+        QApplication.processEvents()
+        ok, text = usnsvc.install_elevated()
+        self.msg.setText(text)
+        if ok:
+            self.live_mode.setCurrentIndex(1)
+        self._refresh_service()
+
+    def _remove_service(self):
+        if QMessageBox.question(self, "File finder service", "Remove the File finder service? Live updates go back to "
+                                "watchdog. Windows will ask for administrator permission.") != QMessageBox.Yes:
+            return
+        ok, text = usnsvc.remove_elevated()
+        self.msg.setText(text)
+        if ok:
+            self.live_mode.setCurrentIndex(0)
+        self._refresh_service()
 
     def _add_folder(self):
         d = QFileDialog.getExistingDirectory(self, "Choose a folder or drive to index")
@@ -362,6 +415,9 @@ class SettingsDialog(QDialog):
             self._add_row(f.get("path", ""), f.get("source", "local"), f.get("schedule", "daily 19:15"), f.get("read_text", True), f.get("enabled", True),
                           f.get("watch", True))
         self.watch_on.setChecked(bool(c.get("watch_changes", True)))
+        self.live_mode.setCurrentIndex(1 if c.get("live_updates") == "usn" else 0)
+        self.live_mode.setEnabled(self.watch_on.isChecked())
+        self._refresh_service()
         self.picked.setRowCount(0)
         for f in c.get("picked_folders", []) or []:
             if isinstance(f, str):
@@ -430,6 +486,7 @@ class SettingsDialog(QDialog):
             "secret_clipboard_seconds": self.secret_secs.value(),
             "hotkey": self.hotkey.text().strip(),
             "watch_changes": self.watch_on.isChecked(),
+            "live_updates": self.live_mode.currentData() or "watchdog",
             "mouse_trigger": "ctrl+middle" if self.mouse.currentText() == "ctrl+middle" else "",
             "picked_folders": self._picked_out(),
             "show_week_badge": self.week_badge.isChecked(),
@@ -442,6 +499,14 @@ class SettingsDialog(QDialog):
             new = self.collect()
         except ValueError as e:
             self.msg.setText(str(e)); return
+        if new["live_updates"] == "usn" and new["watch_changes"] and self.svc_state in ("missing", "old"):
+            what = "install" if self.svc_state == "missing" else "update"
+            ask = QMessageBox.question(self, "File finder service",
+                                       f"The USN journal needs the File finder service. {what.capitalize()} it now?\n\n"
+                                       "Windows will ask for administrator permission. Without the service, "
+                                       "File finder keeps using watchdog.")
+            if ask == QMessageBox.Yes:
+                self._install_service()
         try:
             config.update_user_file(new, self.path, remove=config.OLD_KEYS)
         except OSError as e:

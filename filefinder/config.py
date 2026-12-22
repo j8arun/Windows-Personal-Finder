@@ -58,6 +58,7 @@ DEFAULTS = {
     "picked_folders": [],
     "watch_changes": True,
     "watch_delay_seconds": 2,
+    "live_updates": "watchdog",
     "config_version": 2,
 }
 

@@ -4,5 +4,7 @@ openpyxl>=3.1
 python-docx>=1.1
 pypdf>=4.0
 watchdog>=4.0
+# 0.1.6: the File finder service (USN journal), Windows only
+pywin32>=306; sys_platform == "win32"
 # optional, only for the Ctrl + middle click trigger:
 # pynput>=1.7

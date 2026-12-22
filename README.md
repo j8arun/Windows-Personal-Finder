@@ -3,6 +3,14 @@
 One pop-up window that searches your files, your own notes and your clipboard history together.
 Files are indexed in the background, so search results appear in milliseconds.
 
+## New in 0.1.6
+
+- **USN journal for live updates (optional):** in Settings, Folders, "Live updates with" can be **Watchdog** (built in, the default) or **USN journal (File finder service)**. The journal is the change log NTFS keeps for every drive. Reading it, File finder also catches changes made while it was closed, and you can see "live: F: (USN)" on the bottom line.
+- **The service:** reading the journal needs administrator rights, so, like Everything, File finder installs a small Windows service for it. Press **Install service…** (or pick USN journal and Save); Windows asks for administrator permission once. The service program is copied to `C:\Program Files\FileFinder Service` and starts with Windows. **Remove service…** takes it away again and switches back to watchdog. Its log is `C:\ProgramData\FileFinder\usn-service.log`.
+- **Safe fallback:** if the service is missing or stops, File finder uses watchdog by itself and tells you in a tray message, then goes back to the journal when the service answers again.
+- The service needs the built exe (`build_exe.bat` then `install_to_c.bat`): `run_from_source.bat` alone has no service program to install.
+- **Work PC note:** even with administrator rights, installing a Windows service on a company PC may fall under your IT team's rules. Check with them first if you are not sure. Watchdog needs no service and no administrator rights.
+
 ## New in 0.1.5
 
 - **Live updates on local drives:** new, saved, renamed and deleted files and folders on F: (and any other local folder) show in search within a few seconds. No more waiting for the 19:15 scan. Network drives (Z:, Y:) are not watched and keep their weekly scan. The scheduled scans stay as a backup. The bottom line says which drives are live, for example "live: F:".
@@ -107,6 +115,7 @@ Network drives are not hashed (30 TB would take days), so only size and date are
 - `config.json`: written by the Settings window, so you rarely need to open it. Holds folders, schedules, file types, excluded paths, hotkey, clipboard rules, week and year rules.
 - `index.db`, `notes.db`: created on first run. `logs\finder.log`: look here when something is wrong.
 - `filefinder\`: the program. `tests\`: automatic tests (`python -m pytest tests`).
+- `service_main.py`: the File finder service's own small program (0.1.6), built into `dist\FileFinder\service` by `build_exe.bat`.
 
 ## Not done yet, on purpose
 
@@ -120,7 +129,10 @@ Network drives are not hashed (30 TB would take days), so only size and date are
 
 - No window on Win + 1: read the tray message, or try the tray icon, then check `logs\finder.log`.
   Win + 1 does not reach File finder while a program running as administrator is in front.
-- A new file on F: does not show: check the bottom line says "live: F:". If it does not, check Settings, Folders,
+- The service does not install, or Settings says it is not running: look in `C:\ProgramData\FileFinder\usn-service.log`,
+  and in Windows' Services app for "File finder change journal". File finder keeps working on watchdog meanwhile.
+- After updating File finder, Settings may say the service is an older version: press **Update service…**.
+- A new file on F: does not show: check the bottom line says "live: F:" or "live: F: (USN)". If it does not, check Settings, Folders,
   and look for "watching" in `logs\finder.log`. Tray, Scan now, always works.
 - "pip" blocked: tell me, I can prepare an offline package folder.
 - A network drive is empty: check that Z: is connected in Explorer first. A scan of an unreachable drive is

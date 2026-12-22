@@ -4,6 +4,8 @@ cd /d "%~dp0"
 if not exist dist\FileFinder\FileFinder.exe (echo Run build_exe.bat first. & pause & exit /b 1)
 set TARGET=C:\FileFinder
 if not exist "%TARGET%" mkdir "%TARGET%"
+REM 0.1.6: the File finder service (if installed) runs its own copy in Program Files, so it does not block this update.
+REM Settings, Folders, Update service copies the new version there.
 REM keep an existing config.json, index and notes when updating
 set KEEPCFG=0
 if exist "%TARGET%\config.json" (copy /Y "%TARGET%\config.json" "%TEMP%\filefinder_config.json" >nul & set KEEPCFG=1)

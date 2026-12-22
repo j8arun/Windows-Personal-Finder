@@ -156,9 +156,10 @@ def run_worker() -> int:
     # ---- live updates for local drives (0.1.5)
     class LiveBridge(QObject):
         changed = Signal()
+        mode = Signal(str)
     live_bridge = LiveBridge()
     watch = live.LiveWatcher(cfg, busy=lambda: set(scanner.busy), on_changed=live_bridge.changed.emit,
-                             request_scan=scanner.request)
+                             request_scan=scanner.request, on_mode=live_bridge.mode.emit)
 
     def refresh_status():
         try:
@@ -168,8 +169,8 @@ def run_worker() -> int:
             last = max(lasts) if lasts else 0
             when = dt.datetime.fromtimestamp(last).strftime("%d %b %H:%M") if last else "never"
             what = f"{n:,} files" + (f", {nd:,} folders" if nd else "")
-            watching = watch.watched()
-            live_txt = (" · live: " + ", ".join(p.rstrip("\\") for p in watching)) if watching else ""
+            watching = watch.labels()
+            live_txt = (" · live: " + ", ".join(watching)) if watching else ""
             window.set_index_status(f"{what} indexed · last scan {when}{live_txt}")
         except Exception:
             log.exception("status refresh failed")
@@ -236,6 +237,16 @@ def run_worker() -> int:
     if live_off and live_off != "off":
         log.warning("live updates are off: %s", live_off)
         tray.showMessage("File finder", f"Live updates are off because {live_off}. New files show after the next scan.", QSystemTrayIcon.Warning, 9000)
+    elif watch.fallback:
+        log.warning("change journal not used: %s", watch.fallback)
+        tray.showMessage("File finder", f"Live updates use watchdog for now, because {watch.fallback}. "
+                         "Settings, Folders shows the service.", QSystemTrayIcon.Information, 9000)
+
+    def journal_mode(why):
+        refresh_status()
+        if why:
+            tray.showMessage("File finder", f"Live updates switched to watchdog, because {why}.", QSystemTrayIcon.Information, 7000)
+    live_bridge.mode.connect(journal_mode)
 
     if config_error:
         tray.showMessage("File finder", config_error + "\nUsing default settings until fixed.", QSystemTrayIcon.Warning, 8000)

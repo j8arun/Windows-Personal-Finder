@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.6
+- Live updates can now come from the NTFS change journal (USN journal), like Everything does. Settings, Folders, "Live updates with": Watchdog (built in, the default) or USN journal (File finder service).
+- The journal is read by a small Windows service, FileFinderService.exe. Settings installs, updates or removes it; Windows asks for administrator permission each time. It is copied to C:\Program Files\FileFinder Service, runs as SYSTEM, starts with Windows and restarts itself after a crash. It only answers File finder on this PC, and only the Windows user who installed it.
+- With the journal, changes made while File finder was closed are picked up at the next start: File finder saves, per drive, how far it has read (in index.db). If the journal was reset or ran past that point, that drive gets a full scan to catch up.
+- If the service is not installed, stopped or stops answering, File finder uses watchdog by itself and says so in a tray message. It tries the service again every 30 seconds and goes back to the journal when it answers. Drives that are not local NTFS drives stay on watchdog. Network drives (Z:, Y:) keep their schedules, as before.
+- The bottom line shows "live: F: (USN)" for drives on the journal.
+- Your folders, exclusions, file types, read text and hidden or system folder rules apply to journal changes exactly as to watchdog's.
+- If a drive has no change journal switched on, the service switches it on (32 MB, the Windows default), as Everything does.
+- New package: pywin32 (in requirements.txt and the exe build). build_exe.bat now also builds the service program into dist\FileFinder\service.
+- Not in this version: a first index read straight from the Master File Table. The service reads it only to learn the folder names; files still need the normal scan, because File finder also stores sizes, dates and text.
+
 ## 0.1.5
 - Live updates for local drives: File finder watches local folders (like F:) and new, saved, renamed and deleted files and folders show in search within a few seconds. Network drives (Z:, Y:) are never watched and keep their schedules. The scheduled scan still runs as a backup.
 - Settings, Folders: a "Watch local folders for changes" switch and a Watch column per folder (on for local folders, always off for network ones).

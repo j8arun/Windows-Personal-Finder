@@ -89,5 +89,6 @@
   "picked_folders": [],
   "watch_changes": true,
   "watch_delay_seconds": 2,
+  "live_updates": "watchdog",
   "config_version": 2
 }
