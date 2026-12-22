@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.7
+- New look (restyle only, no feature changes), in light and dark: quiet grey surfaces, black (light) or off-white (dark) Send and Save buttons, amber edge and ring on the search box.
+- Matched text gets an amber highlighter band in names, folder paths and note previews, instead of blue text.
+- File sheets in place of coloured PPT/XLS/DOC/PDF tiles: only the folded corner carries the file type's colour. Folders, notes, secrets and clipboard items use Lucide line icons. The gear, Folders and Date glyphs are line icons too.
+- Shortcuts drawn as keycaps on Send, Save, Cancel, Back, the bottom bar buttons and in all menus (right-click, Folders, Date, Versions). Menus are rounded with a grey hover.
+- Column heads show each folder as a drive tag (F:, Z:, Y:), with a green dot when the drive is watched live. The status line shows "live" with the same tags and USN for drives on the journal, then "Clipboard on" and the week as a quiet tag.
+- Filters in three groups (All, Recent, Date | PPT, Excel, Word, PDF | Notes, Clipboard). Notes column narrower (3 : 3 : 2).
+- Dates without a leading zero ("5 Dec"); paths end with a backslash for Windows paths.
+- The bottom bar fits the window: the keycaps on its buttons and the clipboard note step aside when space is short, the status text ends in … if needed, and long folder tags shrink. The window keeps the size set in Settings.
+- Settings restyled to match: filter-style tabs, grey fields with an amber edge when typing, black Save and restart, quiet check boxes and drop-down arrows.
+- Font: IBM Plex Sans and IBM Plex Mono bundled in fonts\ (latin, OFL licence) and loaded for this app only. config_version 3 moves the old Calibri default to IBM Plex Sans once; a font picked later is kept.
+- New tray icon (dark sheet with an amber band).
+- build_exe.bat packs the fonts folder and Qt SVG into the exe.
+- Design pass made with unslop by @heydamir (CC BY 4.0). Icons from Lucide (ISC).
+
 ## 0.1.6
 - Live updates can now come from the NTFS change journal (USN journal), like Everything does. Settings, Folders, "Live updates with": Watchdog (built in, the default) or USN journal (File finder service).
 - The journal is read by a small Windows service, FileFinderService.exe. Settings installs, updates or removes it; Windows asks for administrator permission each time. It is copied to C:\Program Files\FileFinder Service, runs as SYSTEM, starts with Windows and restarts itself after a crash. It only answers File finder on this PC, and only the Windows user who installed it.

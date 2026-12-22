@@ -40,7 +40,7 @@ DEFAULTS = {
     "rows_per_column": 12,
     "rows_expanded": 200,
     "theme": "auto",
-    "font": "Calibri",
+    "font": "IBM Plex Sans",  # 0.1.7: bundled in fonts/, nothing to install
     "font_size": 11,
     "columns": {"local": True, "network": True, "notes": True},
     "window": {"width": 1040, "height": 600},
@@ -59,10 +59,10 @@ DEFAULTS = {
     "watch_changes": True,
     "watch_delay_seconds": 2,
     "live_updates": "watchdog",
-    "config_version": 2,
+    "config_version": 3,
 }
 
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
 OLD_KEYS = ("hotkey_fallback",)  # settings that 0.1.5 no longer uses
 
 
@@ -110,12 +110,19 @@ def migrate(user: dict) -> bool:
     """Bring a config.json written by an older version up to date. Returns True when it changed.
 
     Version 2 (0.1.5): the shortcut becomes Win+1, which takes over Windows' own Win+1,
-    and the backup shortcut is gone."""
-    if int(user.get("config_version", 1) or 1) >= CONFIG_VERSION:
+    and the backup shortcut is gone.
+    Version 3 (0.1.7): the font moves from Calibri (the old default) to IBM Plex Sans, once."""
+    ver = int(user.get("config_version", 1) or 1)
+    if ver >= CONFIG_VERSION:
         return False
-    user["hotkey"] = "win+1"
-    for k in OLD_KEYS:
-        user.pop(k, None)
+    if ver < 2:
+        user["hotkey"] = "win+1"
+        for k in OLD_KEYS:
+            user.pop(k, None)
+    if ver < 3 and str(user.get("font", "Calibri")).strip().lower() in ("calibri", ""):
+        # 0.1.7: the new look uses IBM Plex Sans (bundled). Moved once from the old default;
+        # a font picked in Settings after that is kept, and Calibri stays in the list.
+        user["font"] = "IBM Plex Sans"
     user["config_version"] = CONFIG_VERSION
     return True
 

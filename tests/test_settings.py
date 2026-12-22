@@ -58,9 +58,22 @@ def test_bad_schedule_and_no_columns_refused(qapp, tmp_path):
     assert d.msg.text()
 
 
-def test_font_default_calibri(qapp, tmp_path):
+def test_font_default_plex(qapp, tmp_path):
     d, p = make(tmp_path)
+    assert config.load_config(p)["font"] == "IBM Plex Sans"
+
+
+def test_old_calibri_moves_to_plex_once(tmp_path):
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps({"font": "Calibri", "config_version": 2, "theme": "dark"}))
+    assert config.load_config(p)["font"] == "IBM Plex Sans"
+    assert json.loads(p.read_text())["config_version"] == config.CONFIG_VERSION
+    # Calibri picked again in Settings after the move is kept
+    config.update_user_file({"font": "Calibri"}, p)
     assert config.load_config(p)["font"] == "Calibri"
+    # another font chosen before 0.1.7 is left alone
+    p.write_text(json.dumps({"font": "Segoe UI", "config_version": 2}))
+    assert config.load_config(p)["font"] == "Segoe UI"
 
 
 def test_picked_folders_and_new_options_round_trip(qapp, tmp_path):

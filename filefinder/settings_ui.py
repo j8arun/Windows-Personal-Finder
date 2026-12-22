@@ -46,7 +46,7 @@ class SettingsDialog(QDialog):
         self.setMinimumSize(760, 560)
         self.setModal(True)
         self._style()
-        root = QVBoxLayout(self)
+        root = QVBoxLayout(self); root.setContentsMargins(16, 14, 16, 14); root.setSpacing(12)
         self.tabs = QTabWidget()
         root.addWidget(self.tabs, 1)
         self._tab_folders()
@@ -75,41 +75,68 @@ class SettingsDialog(QDialog):
 
     # ---- look
     def _style(self):
-        from .ui import LIGHT, theme
+        """0.1.7: same quiet look as the finder. Grey surfaces, tabs like the finder's filters,
+        a near-black (light) or off-white (dark) Save button, amber edge on the field you type in."""
+        from . import look
+        from .ui import theme
         t = theme()
+        look.load_fonts()
+        mono = look.mono_family()
         fam = str(self.cfg.get("font", "Calibri")).replace("'", "")
+        fs = float(self.cfg.get("font_size", 11))
+        small = max(7.5, round(fs * 0.82, 1))
+        look.quiet_palette(self, t)
         self.setStyleSheet(f"""
-        QDialog {{ background:{t['surface']}; }}
-        QWidget {{ color:{t['fg']}; font-family:'{fam}','Segoe UI Variable Text','Segoe UI'; font-size:{self.cfg.get('font_size', 11)}pt; }}
-        QTabWidget::tab-bar {{ alignment:center; }}
-        QTabWidget::pane {{ background:{t['bg']}; border:1px solid {t['line']}; border-radius:12px; top:-1px; }}
-        QTabBar::tab {{ background:transparent; border:0; border-radius:8px; padding:7px 16px; margin:4px 3px 10px 3px; color:{t['muted']}; font-weight:500; }}
-        QTabBar::tab:hover {{ background:{t['surface2']}; color:{t['fg']}; }}
-        QTabBar::tab:selected {{ background:{t['selsoft']}; color:{t['accent']}; font-weight:600; }}
-        QLineEdit, QPlainTextEdit, QSpinBox, QComboBox, QFontComboBox {{ background:{t['field']}; border:1px solid {t['line']}; border-radius:7px; padding:4px 8px; }}
-        QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QComboBox:focus, QFontComboBox:focus {{ border:2px solid {t['ring']}; padding:3px 7px; }}
-        QTableWidget {{ background:{t['group']}; border:1px solid {t['line']}; border-radius:10px; gridline-color:transparent;
-                        selection-background-color:{t['sel']}; selection-color:{t['fg']}; }}
-        QTableWidget::item {{ border-bottom:1px solid {t['line']}; }}
-        QTableWidget QComboBox {{ padding:2px 6px; min-width:84px; }}
-        QHeaderView::section {{ background:{t['group']}; color:{t['muted']}; border:0; border-bottom:1px solid {t['line']}; padding:6px 8px; font-weight:600; }}
-        QPushButton {{ background:{t['field']}; border:1px solid {t['line']}; border-radius:8px; padding:6px 14px; }}
-        QPushButton:hover {{ background:{t['surface2']}; }}
-        QPushButton:pressed {{ background:{t['selsoft']}; }}
-        QPushButton#primary {{ background:{t['btn']}; color:#ffffff; border:0; font-weight:600; }}
-        QPushButton#primary:hover {{ background:{t['btnhover']}; }}
-        QLabel#hint {{ color:{t['muted']}; font-size:{max(8, int(self.cfg.get('font_size', 11)) - 2)}pt; }}
-        QLabel#msg {{ color:{t['pdf']}; }}
-        QScrollBar:vertical {{ width:9px; background:transparent; margin:2px; }}
-        QScrollBar::handle:vertical {{ background:{t['line']}; border-radius:3px; min-height:30px; }}
+        QDialog {{ background:{t['chrome']}; }}
+        QWidget {{ color:{t['t1']}; font-family:'{fam}','Segoe UI Variable Text','Segoe UI'; font-size:{fs}pt; }}
+        QTabWidget::tab-bar {{ alignment:left; left:4px; }}
+        QTabWidget::pane {{ background:{t['win']}; border:1px solid {t['line2']}; border-radius:12px; top:-1px; }}
+        QTabBar::tab {{ background:transparent; border:1px solid transparent; border-radius:6px; padding:4px 12px; margin:2px 2px 10px 2px;
+                        color:{t['t2']}; font-size:{fs * 0.93:.1f}pt; }}
+        QTabBar::tab:hover {{ background:{t['raised']}; color:{t['t1']}; }}
+        QTabBar::tab:selected {{ background:{t['win'] if t['name'] == 'light' else t['raised']}; border:1px solid {t['line2']}; color:{t['t1']}; font-weight:500; }}
+        QLabel {{ background:transparent; }}
+        QLineEdit, QPlainTextEdit, QSpinBox, QComboBox, QFontComboBox {{ background:{t['win']}; border:1px solid {t['line2']}; border-radius:8px; padding:4px 8px;
+                                                                         selection-background-color:{t['mark']}; selection-color:{t['t1']}; }}
+        QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QComboBox:focus, QFontComboBox:focus {{ border:1px solid {t['accent']}; }}
+        QLineEdit:disabled, QComboBox:disabled {{ color:{t['t3']}; background:{t['chrome']}; }}
+        QComboBox::drop-down {{ border:0; width:24px; }}
+        QComboBox::down-arrow {{ image:url({look.icon_file("chevron-down", t["t3"])}); width:12px; height:12px; }}
+        QSpinBox::up-button, QSpinBox::down-button {{ border:0; width:18px; background:transparent; }}
+        QSpinBox::up-arrow {{ image:url({look.icon_file("chevron-up", t["t3"], 10)}); width:10px; height:10px; }}
+        QSpinBox::down-arrow {{ image:url({look.icon_file("chevron-down", t["t3"], 10)}); width:10px; height:10px; }}
+        QComboBox QAbstractItemView {{ background:{t['pop']}; border:1px solid {t['line2']}; border-radius:8px; padding:4px; outline:0;
+                                       selection-background-color:{t['raised']}; selection-color:{t['t1']}; }}
+        QTableWidget {{ background:{t['win']}; border:1px solid {t['line']}; border-radius:10px; gridline-color:transparent;
+                        selection-background-color:{t['raised']}; selection-color:{t['t1']}; outline:0; }}
+        QTableWidget::item {{ border-bottom:1px solid {t['line']}; padding:0 6px; }}
+        QTableWidget QComboBox {{ padding:2px 6px; min-width:84px; margin:4px 2px; }}
+        QTableWidget QLineEdit {{ font-family:'{mono}'; }}
+        QHeaderView::section {{ background:{t['win']}; color:{t['t3']}; border:0; border-bottom:1px solid {t['line']}; padding:6px 8px;
+                                font-weight:500; font-size:{small}pt; }}
+        QPushButton {{ background:transparent; border:1px solid {t['line2']}; border-radius:8px; padding:5px 12px; color:{t['t1']}; }}
+        QPushButton:hover {{ background:{t['raised']}; }}
+        QPushButton:pressed {{ background:{t['line']}; }}
+        QPushButton:disabled {{ color:{t['t3']}; border-color:{t['line']}; }}
+        QPushButton#primary {{ background:{t['pri']}; color:{t['prifg']}; border:0; font-weight:500; padding:6px 16px; }}
+        QPushButton#primary:hover {{ background:{t['prihover']}; }}
+        QCheckBox {{ color:{t['t1']}; spacing:8px; }}
+        QCheckBox::indicator {{ width:14px; height:14px; border:1px solid {t['line2']}; border-radius:4px; background:{t['win']}; }}
+        QCheckBox::indicator:hover {{ border:1px solid {t['t3']}; }}
+        QCheckBox::indicator:checked {{ background:{t['pri']}; border:1px solid {t['pri']}; image:url({look.icon_file("check", t["prifg"], 12)}); }}
+        QCheckBox::indicator:disabled {{ background:{t['chrome']}; border:1px solid {t['line']}; }}
+        QCheckBox::indicator:checked:disabled {{ background:{t['line2']}; border:1px solid {t['line2']}; }}
+        QLabel#hint {{ color:{t['t3']}; font-size:{small}pt; }}
+        QLabel#msg {{ color:{t['danger']}; }}
+        QScrollBar:vertical {{ width:8px; background:transparent; margin:2px; }}
+        QScrollBar::handle:vertical {{ background:{t['line2']}; border-radius:3px; min-height:30px; }}
         QScrollBar::add-line, QScrollBar::sub-line {{ height:0; }}
-        QMenu {{ background:{t['field']}; border:1px solid {t['line']}; border-radius:10px; padding:5px; }}
-        QMenu::item {{ padding:5px 22px 5px 12px; border-radius:6px; }}
-        QMenu::item:selected {{ background:{t['btn']}; color:#ffffff; }}
+        QScrollBar::add-page, QScrollBar::sub-page {{ background:transparent; }}
+        QToolTip {{ background:{t['pop']}; color:{t['t1']}; border:1px solid {t['line2']}; border-radius:6px; padding:4px 8px; }}
         """)
 
     def _page(self, title):
-        w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(14, 14, 14, 14); lay.setSpacing(10)
+        w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(20, 18, 20, 18); lay.setSpacing(12)
         self.tabs.addTab(w, title)
         return lay
 
@@ -259,7 +286,7 @@ class SettingsDialog(QDialog):
     # ---- picked folders
     def _tab_picked(self):
         lay = self._page("Picked folders")
-        lay.addWidget(self._hint("Folders you open often. The ▴ Folders button in the bottom bar of the finder lists them "
+        lay.addWidget(self._hint("Folders you open often. The Folders button in the bottom bar of the finder lists them "
                                  "(Ctrl+G), and a click opens the folder in Explorer. You can also right-click a result, or press Ctrl+D, "
                                  "to add its folder. Network folders on Z: and Y: and \\\\server\\share paths work too."))
         self.picked = QTableWidget(0, 2)

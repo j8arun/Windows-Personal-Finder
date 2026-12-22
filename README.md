@@ -3,6 +3,19 @@
 One pop-up window that searches your files, your own notes and your clipboard history together.
 Files are indexed in the background, so search results appear in milliseconds.
 
+## New in 0.1.7
+
+- **A quieter look**, light and dark. The blue is gone: plain grey surfaces, a black Send button (off-white in dark), and colour only where it tells you something.
+- **Matches** get an amber highlighter band, in names and in folder paths.
+- **File icons** are small page sheets. Only the folded corner (and one line) carries the file type's colour: PowerPoint orange, Excel green, CSV teal, Word blue, PDF red, text grey. Folders and notes use thin line icons.
+- **Shortcuts show as small keys** (Ctrl S, Ctrl D, Enter) on the buttons and in the right-click and Folders menus.
+- **Drive tags:** F:, Z: and Y: are small tags in the column heads. A green dot means the drive updates live; the bottom line shows the same, for example "live [F:] USN".
+- **Layout:** the filters sit in three groups (time, file type, source), the Notes column is narrower, and the week badge (W51) is a quiet tag. Dates read "5 Dec", paths end in `\`.
+- **Narrow windows:** when the bottom bar is short of space, the keys on its buttons and the clipboard note step aside, so the window never grows past the size you set.
+- **Font:** IBM Plex Sans and IBM Plex Mono come in the new `fonts\` folder and load for File finder only; nothing is installed in Windows. Your config.json moves from Calibri to IBM Plex Sans once; you can pick Calibri (or any font) again in Settings, Appearance.
+- Settings has the same look. Nothing else changed: same keys, columns, settings and index.
+- **Credits:** design pass made with unslop by @heydamir (CC BY 4.0). Line icons from Lucide (ISC licence, `LICENSE-lucide.txt`). IBM Plex fonts by IBM, SIL Open Font License 1.1 (`fonts\OFL.txt`).
+
 ## New in 0.1.6
 
 - **USN journal for live updates (optional):** in Settings, Folders, "Live updates with" can be **Watchdog** (built in, the default) or **USN journal (File finder service)**. The journal is the change log NTFS keeps for every drive. Reading it, File finder also catches changes made while it was closed, and you can see "live: F: (USN)" on the bottom line.
@@ -55,7 +68,7 @@ The program restarts itself if it stops unexpectedly. Quit from the tray menu st
 
 ## Settings
 
-Open with the ⚙ button, Ctrl+, or the tray menu. Folders and schedules, which columns show (Local, Network, Notes), theme, font (default Calibri), text size, window size, file types, excluded paths, clipboard rules and shortcuts are all there. Saving restarts the app to apply them.
+Open with the gear button, Ctrl+, or the tray menu. Folders and schedules, which columns show (Local, Network, Notes), theme, font (default IBM Plex Sans, bundled), text size, window size, file types, excluded paths, clipboard rules and shortcuts are all there. Saving restarts the app to apply them.
 
 ## Keys
 
@@ -114,6 +127,7 @@ Network drives are not hashed (30 TB would take days), so only size and date are
 
 - `config.json`: written by the Settings window, so you rarely need to open it. Holds folders, schedules, file types, excluded paths, hotkey, clipboard rules, week and year rules.
 - `index.db`, `notes.db`: created on first run. `logs\finder.log`: look here when something is wrong.
+- `fonts\`: IBM Plex Sans and Mono (0.1.7), loaded by File finder only, with their licence (`OFL.txt`).
 - `filefinder\`: the program. `tests\`: automatic tests (`python -m pytest tests`).
 - `service_main.py`: the File finder service's own small program (0.1.6), built into `dist\FileFinder\service` by `build_exe.bat`.
 

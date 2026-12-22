@@ -297,3 +297,23 @@ def test_right_click_menu_on_folder(qapp, win, monkeypatch):
     QTimer.singleShot(150, grab)
     win._context_menu(c, c.list.visualItemRect(c.list.item(0)).center())
     assert "Open in Explorer" in seen and any(t.startswith("Add this folder to picked folders") for t in seen)
+
+
+def test_017_bottom_bar_fits_and_live_tags(qapp, win):
+    """0.1.7: the bottom bar never widens the window; live drives get a green dot."""
+    win.set_live(["F: (USN)"])
+    win.set_index_status("184,220 files, 9,430 folders · scanned 20 Dec 19:15")
+    wait(qapp, win, 300)
+    assert win.card.width() <= win.cfg["window"]["width"] + 2
+    assert win.live_box.isVisibleTo(win) or win.btns["open"].compact
+    assert win.week.text().startswith("W")
+    assert win.cols[0].tags and not win.cols[1].tags[0].live  # network drives never get the live dot
+    win.set_live([])
+    assert not win.live_box.isVisibleTo(win)
+
+
+def test_017_menus_use_keycaps_style(qapp, win):
+    from filefinder.look import MenuStyle
+    m = win.build_picked_menu()
+    assert isinstance(m.style(), MenuStyle)
+    assert win.date_menu.style() is not None and isinstance(win.date_menu.style(), MenuStyle)

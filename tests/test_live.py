@@ -246,7 +246,7 @@ def test_old_config_moves_to_win_1(tmp_path):
     cfg = config.load_config(p)
     assert cfg["hotkey"] == "win+1" and "hotkey_fallback" not in cfg and cfg["theme"] == "dark"
     saved = json.loads(p.read_text())
-    assert saved["hotkey"] == "win+1" and "hotkey_fallback" not in saved and saved["config_version"] == 2
+    assert saved["hotkey"] == "win+1" and "hotkey_fallback" not in saved and saved["config_version"] == config.CONFIG_VERSION
     # once moved, a shortcut chosen later in Settings is kept
     config.update_user_file({"hotkey": "ctrl+alt+f"}, p)
     assert config.load_config(p)["hotkey"] == "ctrl+alt+f"

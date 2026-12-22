@@ -56,11 +56,13 @@ def run_worker() -> int:
 
     from .notes import NotesStore
     from .ui import ClipboardWatcher, FinderWindow, make_icon
+    from . import look
 
     config.setup_logging(APP_DIR)
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("File finder")
+    look.load_fonts()  # 0.1.7: the bundled IBM Plex fonts, for this app only (nothing installed in Windows)
 
     config_error = None
     try:
@@ -169,9 +171,8 @@ def run_worker() -> int:
             last = max(lasts) if lasts else 0
             when = dt.datetime.fromtimestamp(last).strftime("%d %b %H:%M") if last else "never"
             what = f"{n:,} files" + (f", {nd:,} folders" if nd else "")
-            watching = watch.labels()
-            live_txt = (" · live: " + ", ".join(watching)) if watching else ""
-            window.set_index_status(f"{what} indexed · last scan {when}{live_txt}")
+            window.set_live(watch.labels())  # 0.1.7: live drives show as tags with a green dot
+            window.set_index_status(f"{what} · scanned {when}")
         except Exception:
             log.exception("status refresh failed")
 

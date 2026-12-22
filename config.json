@@ -58,7 +58,7 @@
   "rows_per_column": 12,
   "rows_expanded": 200,
   "theme": "auto",
-  "font": "Calibri",
+  "font": "IBM Plex Sans",
   "font_size": 11,
   "columns": {
     "local": true,
@@ -90,5 +90,5 @@
   "watch_changes": true,
   "watch_delay_seconds": 2,
   "live_updates": "watchdog",
-  "config_version": 2
+  "config_version": 3
 }

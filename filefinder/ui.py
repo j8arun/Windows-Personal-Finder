@@ -6,29 +6,24 @@ import os
 import re
 import time
 
-from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMenu, QPlainTextEdit, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate,
     QToolButton, QVBoxLayout, QWidget, QGraphicsDropShadowEffect,
 )
 
-from . import config, daterange, search, winutil
+from . import config, daterange, look, search, winutil
+from .look import Caps, CapButton, DriveTag, StatusText, medium, sized
 from .search import TYPE_EXTS
 
 log = logging.getLogger("ui")
 
 SHADOW = 22  # transparent margin that holds the drop shadow
 
-LIGHT = dict(bg="#eceef2", surface="#f6f7f9", surface2="#e6e8ed", fg="#1d1d1f", muted="#6e6e73", line="#d5d8de",
-             field="#ffffff", accent="#0066cc", btn="#0066cc", btnhover="#0059b3", ring="#8fbaf2", selsoft="#e1ecfb",
-             group="#ffffff", local="#0b63ce", net="#a85a08", ppt="#c2410c", xls="#15803d", doc="#0b63ce",
-             pdf="#c81e1e", txt="#5f6b7a", key="#a85a08", sel="#dbe8ff")
-DARK = dict(bg="#1c1c1e", surface="#252527", surface2="#313134", fg="#f5f5f7", muted="#a1a1a6", line="#3b3b3f",
-            field="#2c2c2f", accent="#4ea1ff", btn="#0060c7", btnhover="#006ee0", ring="#2b5d99", selsoft="#1d2f48",
-            group="#2a2a2d", local="#6aa9ff", net="#ffc24d", ppt="#ff8a4c", xls="#4cd38a", doc="#6aa9ff",
-            pdf="#ff6b6b", txt="#a7b0bc", key="#ffc24d", sel="#1a3253")
+# 0.1.7: colours, icons, keycaps and drive tags live in look.py (design pass with unslop by @heydamir, CC BY 4.0)
+from .look import DARK, LIGHT  # noqa: E402  (kept importable from ui for older code)
 
 
 FORCE = {"mode": "auto"}
@@ -47,42 +42,24 @@ def theme():
 
 
 def make_icon(size=64) -> QIcon:
-    t = theme()
+    """Tray icon: a dark sheet with an amber highlighter band, the same in both themes."""
     pm = QPixmap(size, size)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
-    p.setBrush(QColor(t["accent"]))
-    p.setPen(Qt.NoPen)
-    p.drawRoundedRect(2, 2, size - 4, size - 4, size * 0.22, size * 0.22)
-    f = QFont("Segoe UI", int(size * 0.42), QFont.Bold)
-    p.setFont(f)
-    p.setPen(QColor("#ffffff" if t is LIGHT else "#08201d"))
-    p.drawText(QRect(0, 0, size, size), Qt.AlignCenter, "F")
+    p.setPen(Qt.NoPen); p.setBrush(QColor("#171717"))
+    p.drawRoundedRect(QRect(2, 2, size - 4, size - 4), size * 0.2, size * 0.2)
+    p.setBrush(QColor("#f0b23c"))
+    p.drawRoundedRect(QRect(int(size * 0.2), int(size * 0.56), int(size * 0.6), int(size * 0.16)), size * 0.04, size * 0.04)
+    p.setBrush(QColor("#ededed"))
+    for i, w in enumerate((0.6, 0.42)):
+        p.drawRoundedRect(QRect(int(size * 0.2), int(size * (0.24 + i * 0.16)), int(size * w), int(size * 0.08)), size * 0.04, size * 0.04)
     p.end()
     return QIcon(pm)
 
 
-def draw_folder(p: QPainter, box: QRect, color: QColor, tint_alpha=40):
-    """A small folder shape: tinted body with a tab, outlined in the column colour."""
-    p.save()
-    p.setRenderHint(QPainter.Antialiasing)
-    tint = QColor(color); tint.setAlpha(tint_alpha)
-    p.setPen(Qt.NoPen); p.setBrush(tint); p.drawRoundedRect(box, 8, 8)
-    w, h = box.width(), box.height()
-    fx, fy, fw, fh = box.left() + w * 0.2, box.top() + h * 0.3, w * 0.6, h * 0.44
-    p.setBrush(QColor(color))
-    p.drawRoundedRect(QRect(int(fx), int(fy - h * 0.07), int(fw * 0.45), int(h * 0.16)), 2, 2)  # tab
-    p.drawRoundedRect(QRect(int(fx), int(fy), int(fw), int(fh)), 2.5, 2.5)  # body
-    p.restore()
-
-
-def folder_icon(color: str, size=32) -> QIcon:
-    pm = QPixmap(size, size); pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    draw_folder(p, QRect(0, 0, size, size), QColor(color), tint_alpha=0)
-    p.end()
-    return QIcon(pm)
+def folder_icon(color: str, size=16) -> QIcon:
+    return look.icon("folder", color, size)
 
 
 def leaf(path: str) -> str:
@@ -111,7 +88,8 @@ def fmt_date(ts) -> str:
         return "Today " + d.strftime("%H:%M")
     if d.date() == today - dt.timedelta(days=1):
         return "Yesterday"
-    return d.strftime("%d %b") if d.year == today.year else d.strftime("%d %b %Y")
+    # 0.1.7: one date style, "5 Dec" (no leading zero), the year only when it is not this year
+    return f"{d.day} {d:%b}" if d.year == today.year else f"{d.day} {d:%b %Y}"
 
 
 def fmt_size(n) -> str:
@@ -152,29 +130,37 @@ def spans(text: str, terms):
 
 
 class ResultDelegate(QStyledItemDelegate):
+    """One result row, as in the 0.1.7 mockup: a line icon or file sheet, the name with an amber
+    highlighter band on the matched text, the date in mono on the right, the folder path in mono below."""
+
     def __init__(self, t, parent=None):
         super().__init__(parent)
         self.t = t
         self.terms = []
         self.revealed = {}
+        self.mono = look.mono_family()
+        self._caps = None
 
     def sizeHint(self, option, index):
         e = index.data(Qt.UserRole)
-        return QSize(option.rect.width(), 34 if e and e.get("type") == "more" else 54)
+        return QSize(option.rect.width(), 36 if e and e.get("type") == "more" else 56)
 
-    def _tag(self, e):
-        t = self.t
-        if e["type"] == "folder":
-            return "", t["net"] if e.get("source") == "network" else t["local"]
-        if e["type"] == "file":
-            ext = e["ext"]
-            if ext.startswith(".ppt"): return "PPT", t["ppt"]
-            if ext in (".xls", ".xlsx", ".xlsm", ".csv"): return "XLS", t["xls"]
-            if ext.startswith(".doc"): return "DOC", t["doc"]
-            if ext == ".pdf": return "PDF", t["pdf"]
-            return ext[1:4].upper() or "FILE", t["txt"]
-        k = e["kind"]
-        return {"secret": ("KEY", t["key"]), "note": ("NOTE", t["accent"]), "clip": ("CLIP", t["local"])}[k]
+    def _marked(self, p, rect, text, font, colour, terms):
+        """Draws text left-aligned in rect, with the matched parts on an amber band. Returns the width."""
+        fm = QFontMetrics(font)
+        p.setFont(font)
+        x = rect.left()
+        bh = min(rect.height(), fm.height() + 1)
+        by = rect.top() + (rect.height() - bh) / 2
+        for seg, hit in spans(text, terms):
+            w = fm.horizontalAdvance(seg)
+            if hit and seg.strip():
+                p.setPen(Qt.NoPen); p.setBrush(QColor(self.t["mark"]))
+                p.drawRoundedRect(QRectF(x - 1, by, w + 2, bh), 3, 3)
+            p.setPen(QColor(colour))
+            p.drawText(QRect(int(x), rect.top(), w + 2, rect.height()), Qt.AlignLeft | Qt.AlignVCenter, seg)
+            x += w
+        return x - rect.left()
 
     def paint(self, p, opt, idx):
         e = idx.data(Qt.UserRole)
@@ -185,68 +171,79 @@ class ResultDelegate(QStyledItemDelegate):
         sel = bool(opt.state & QStyle.State_Selected)
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
-        if sel:
-            p.setPen(Qt.NoPen); p.setBrush(QColor(t["sel"]))
-            p.drawRoundedRect(QRect(r.left() + 6, r.top() + 2, r.width() - 12, r.height() - 4), 9, 9)
         base = QFont(opt.font)
+        pt = base.pointSizeF() if base.pointSizeF() > 0 else 11
+        small = sized(base, pt * 0.82, self.mono)
+        if self._caps is None or self._caps.font.pointSizeF() != round(max(7.5, pt * 0.75), 2):
+            self._caps = Caps(sized(base, max(7.5, pt * 0.75), self.mono))
+        if sel:
+            p.setPen(QPen(QColor(t["line"]), 1)); p.setBrush(QColor(t["raised"]))
+            p.drawRoundedRect(QRectF(r.left() + 8.5, r.top() + 0.5, r.width() - 17, r.height() - 1), 8, 8)
         if e["type"] == "more":
-            f = QFont(base); f.setPointSizeF(base.pointSizeF() * 0.95)
-            p.setFont(f); p.setPen(QColor(t["accent"]))
-            p.drawText(r.adjusted(16, 0, -8, 0), Qt.AlignVCenter | Qt.AlignLeft, f"+ {e['count']} more   ·   Enter to show all")
+            f = sized(base, pt * 0.88)
+            p.setFont(f); p.setPen(QColor(t["t2"]))
+            label = f"+ {e['count']} more"
+            w = QFontMetrics(f).horizontalAdvance(label)
+            x = r.left() + 20
+            p.drawText(QRect(x, r.top(), w + 2, r.height()), Qt.AlignVCenter | Qt.AlignLeft, label)
+            x += w + 10
+            x += self._caps.draw(p, x, r.center().y() + 1, ["enter"], t) + 6
+            p.setPen(QColor(t["t3"]))
+            p.drawText(QRect(x, r.top(), r.right() - x, r.height()), Qt.AlignVCenter | Qt.AlignLeft, "show all")
             p.restore(); return
-        label, color = self._tag(e)
-        box = QRect(r.left() + 14, r.top() + 13, 28, 28)
-        if e["type"] == "folder":
-            draw_folder(p, box, QColor(color))
-        else:
-            tint = QColor(color); tint.setAlpha(40); p.setPen(Qt.NoPen); p.setBrush(tint); p.drawRoundedRect(box, 8, 8)
-            f = QFont(base); f.setPointSizeF(max(6.5, base.pointSizeF() * 0.72)); f.setBold(True)
-            p.setFont(f); p.setPen(QColor(color)); p.drawText(box, Qt.AlignCenter, label)
 
-        x0, x1 = r.left() + 52, r.right() - 12
-        # date
-        f = QFont(base); f.setPointSizeF(base.pointSizeF() * 0.88)
-        p.setFont(f); p.setPen(QColor(t["muted"]))
+        # icon: line icon for folders and notes, a file sheet with a coloured fold for files
+        box = QRectF(r.left() + 20, r.top() + 14, 24, 28)
+        if e["type"] == "folder":
+            look.draw_icon(p, "folder", t["t3"], QRectF(box.left() + 3, box.top() + 5, 18, 18))
+        elif e["type"] == "file":
+            look.draw_svg(p, look.sheet_svg(t, look.file_colour(t, e.get("ext", ""))), QRectF(box.left() + 2, box.top() + 2, 20, 24))
+        else:
+            name = {"secret": "lock", "clip": "clipboard"}.get(e.get("kind"), "note")
+            look.draw_icon(p, name, t["t3"], QRectF(box.left() + 3, box.top() + 5, 18, 18))
+
+        x0, x1 = r.left() + 56, r.right() - 20
+        l1 = QRect(x0, r.top() + 8, x1 - x0, 22)
+        l2 = QRect(x0, r.top() + 30, x1 - x0, 18)
+        # date, top right
+        p.setFont(small); p.setPen(QColor(t["t3"]))
         date = fmt_date(e.get("mtime") if e["type"] in ("file", "folder") else e.get("updated"))
-        dw = QFontMetrics(f).horizontalAdvance(date)
-        p.drawText(QRect(x1 - dw, r.top() + 8, dw, 18), Qt.AlignRight | Qt.AlignVCenter, date)
+        dw = QFontMetrics(small).horizontalAdvance(date)
+        p.drawText(QRect(x1 - dw, l1.top(), dw + 1, l1.height()), Qt.AlignRight | Qt.AlignVCenter, date)
         # name
         title = e["name"] if e["type"] in ("file", "folder") else e["title"]
-        nf = QFont(base); nf.setBold(True)
-        fm = QFontMetrics(nf)
-        shown = fm.elidedText(title or "", Qt.ElideRight, x1 - x0 - dw - 10)
-        p.setFont(nf)
-        x = x0
-        for seg, hit in spans(shown, self.terms):
-            p.setPen(QColor(t["accent"] if hit else t["fg"]))
-            w = fm.horizontalAdvance(seg)
-            p.drawText(QRect(x, r.top() + 8, w + 2, 18), Qt.AlignLeft | Qt.AlignVCenter, seg)
-            x += w
+        fm = QFontMetrics(base)
+        shown = fm.elidedText(title or "", Qt.ElideRight, max(20, l1.width() - dw - 12))
+        self._marked(p, QRect(x0, l1.top(), l1.width() - dw - 12, l1.height()), shown, base, t["t1"], self.terms)
         # second line
-        sf = QFont("Consolas"); sf.setPointSizeF(max(7.5, base.pointSizeF() * 0.82))
-        p.setFont(sf)
         if e["type"] in ("file", "folder"):
-            right = []
+            meta, pin = "", False
             if e["type"] == "folder":
-                right.append("Folder")
-                if e.get("picked"):
-                    right.append("★ Picked")
-            elif e.get("version", 1) > 1:
-                right.append(f"v{e['version']}")
-            if e["type"] == "file" and e.get("older"):
-                right.append(f"+{e['older']} older")
-            rt = "  ".join(right)
-            rw = QFontMetrics(sf).horizontalAdvance(rt) if rt else 0
-            line = QFontMetrics(sf).elidedText(e["folder"] + os.sep, Qt.ElideMiddle, x1 - x0 - rw - 12)
-            p.setPen(QColor(t["muted"])); p.drawText(QRect(x0, r.top() + 28, x1 - x0, 18), Qt.AlignLeft | Qt.AlignVCenter, line)
-            if rt:
-                p.setPen(QColor(t["accent"])); p.drawText(QRect(x1 - rw, r.top() + 28, rw, 18), Qt.AlignRight | Qt.AlignVCenter, rt)
+                meta, pin = ("picked", True) if e.get("picked") else ("folder", False)
+            else:
+                bits = []
+                if e.get("version", 1) > 1:
+                    bits.append(f"v{e['version']}")
+                if e.get("older"):
+                    bits.append(f"+{e['older']} older")
+                meta = "  ".join(bits)
+            fms = QFontMetrics(small)
+            mw = (fms.horizontalAdvance(meta) if meta else 0) + (16 if pin else 0)
+            folder = e.get("folder") or ""
+            sep = "\\" if ("\\" in folder or folder[1:2] == ":") else os.sep
+            path = folder if folder.endswith(("\\", "/")) else folder + sep
+            line = fms.elidedText(path, Qt.ElideMiddle, max(20, l2.width() - mw - 12))
+            self._marked(p, QRect(x0, l2.top(), l2.width() - mw - 12, l2.height()), line, small, t["t3"], self.terms)
+            if meta:
+                p.setFont(small); p.setPen(QColor(t["t3"]))
+                tw = fms.horizontalAdvance(meta)
+                p.drawText(QRect(x1 - tw, l2.top(), tw + 1, l2.height()), Qt.AlignRight | Qt.AlignVCenter, meta)
+                if pin:
+                    look.draw_icon(p, "pin", t["t3"], QRectF(x1 - tw - 16, l2.center().y() - 6, 12, 12))
         else:
             if e["kind"] == "secret":
                 shown_body = e.get("revealed")
                 body = shown_body if shown_body is not None else "••••••••••"
-            elif e["kind"] == "clip":
-                body = (e.get("preview") or "").replace("\n", " ")
             else:
                 body = (e.get("preview") or "").replace("\n", " ")
             extra = []
@@ -255,8 +252,9 @@ class ResultDelegate(QStyledItemDelegate):
             if e["kind"] == "clip" and e.get("source_app"):
                 extra.append("from " + e["source_app"])
             line = body + (("   " + "  ".join(extra)) if extra else "")
-            line = QFontMetrics(sf).elidedText(line, Qt.ElideRight, x1 - x0)
-            p.setPen(QColor(t["muted"])); p.drawText(QRect(x0, r.top() + 28, x1 - x0, 18), Qt.AlignLeft | Qt.AlignVCenter, line)
+            nf = sized(base, pt * 0.86)
+            line = QFontMetrics(nf).elidedText(line, Qt.ElideRight, l2.width())
+            self._marked(p, l2, line, nf, t["t3"], self.terms if e["kind"] != "secret" else [])
         p.restore()
 
 
@@ -265,22 +263,25 @@ class Column(QFrame):
     activated = Signal(object)
     context = Signal(object, object)
 
-    def __init__(self, role, title, subtitle, t, delegate):
+    def __init__(self, role, title, drives, t, delegate):
         super().__init__()
         self.role, self.t = role, t
         self.full = []
         lay = QVBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(0)
-        head = QWidget(); hl = QHBoxLayout(head); hl.setContentsMargins(14, 9, 14, 9); hl.setSpacing(8)
-        color = {"local": t["local"], "network": t["net"], "notes": t["accent"]}[role]
-        dot = QLabel(); dot.setFixedSize(8, 8); dot.setStyleSheet(f"background:{color};border-radius:4px;")
+        head = QWidget(); head.setObjectName("colHead"); head.setFixedHeight(40)
+        hl = QHBoxLayout(head); hl.setContentsMargins(20, 0, 20, 0); hl.setSpacing(8)
         self.title = QLabel(title); self.title.setObjectName("colTitle")
-        self.sub = QLabel(subtitle); self.sub.setObjectName("colSub")
-        self.count = QLabel("0"); self.count.setObjectName("colSub")
-        self.back = QPushButton("‹ Back · Esc"); self.back.setObjectName("link"); self.back.setCursor(Qt.PointingHandCursor); self.back.setFocusPolicy(Qt.NoFocus); self.back.hide()
-        hl.addWidget(dot); hl.addWidget(self.title); hl.addWidget(self.sub); hl.addStretch(1); hl.addWidget(self.back); hl.addWidget(self.count)
+        # 0.1.7: the folders of this column as drive tags (F:, Z:, Y:), green dot = watched live
+        self.sub = QWidget(); sl = QHBoxLayout(self.sub); sl.setContentsMargins(0, 0, 0, 0); sl.setSpacing(4)
+        self.tags = []
+        for d in drives:
+            tag = DriveTag(d, False, t); tag.setToolTip(d); self.tags.append(tag); sl.addWidget(tag)
+        self.count = QLabel("0"); self.count.setObjectName("colCount")
+        self.back = CapButton("Back", ["Esc"], "arrow-left", "ghost", t); self.back.hide()
+        hl.addWidget(self.title); hl.addWidget(self.sub); hl.addStretch(1); hl.addWidget(self.back); hl.addWidget(self.count)
         self.head = head
         self.big = QLabel("0"); self.big.setObjectName("big"); self.big.hide()
-        self.hint = QLabel("Tab to open"); self.hint.setObjectName("colSub"); self.hint.hide()
+        self.hint = QLabel("Tab to open"); self.hint.setObjectName("colHint"); self.hint.hide()
         self.list = QListWidget(); self.list.setFocusPolicy(Qt.NoFocus); self.list.setFrameShape(QFrame.NoFrame)
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel); self.list.setItemDelegate(delegate)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # rows elide long names instead
@@ -290,8 +291,16 @@ class Column(QFrame):
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(lambda pos: self.context.emit(self, pos))
         self.empty = QLabel(""); self.empty.setObjectName("empty"); self.empty.setWordWrap(True); self.empty.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.list.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(head); lay.addWidget(self.big); lay.addWidget(self.hint); lay.addWidget(self.list, 1); lay.addWidget(self.empty, 1)
         self.empty.hide()
+
+    def set_live(self, roots):
+        """roots: watched folders like 'F:' or 'F:\\Projects'. A tag gets the green dot when its folder is watched."""
+        keys = [r.rstrip("\\/").lower() for r in roots]
+        for tag in self.tags:
+            p = tag.text().rstrip("\\/").lower()
+            tag.set_live(any(p == k or p.startswith(k + "\\") or p.startswith(k + "/") or k.startswith(p + "\\") for k in keys if k))
 
     def set_collapsed(self, on: bool):
         self.list.setVisible(not on and bool(self.list.count()))
@@ -322,9 +331,10 @@ class SavePanel(QFrame):
     saved = Signal(dict)
     cancelled = Signal()
 
-    def __init__(self):
+    def __init__(self, t=None):
         super().__init__()
         self.setObjectName("savePanel")
+        t = t or LIGHT
         lay = QVBoxLayout(self); lay.setContentsMargins(16, 10, 16, 12); lay.setSpacing(8)
         def row(label, w):
             h = QHBoxLayout(); l = QLabel(label); l.setFixedWidth(64); l.setObjectName("colSub"); h.addWidget(l); h.addWidget(w, 1); lay.addLayout(h)
@@ -334,8 +344,8 @@ class SavePanel(QFrame):
         row("Title", self.title); row("Content", self.body); row("Tags", self.tags)
         h = QHBoxLayout()
         self.secret = QCheckBox("Secret: encrypt the content, search by title and tags only")
-        self.save_btn = QPushButton("Save  Ctrl+S"); self.save_btn.setObjectName("primary"); self.save_btn.setFocusPolicy(Qt.NoFocus)
-        self.cancel_btn = QPushButton("Cancel  Esc"); self.cancel_btn.setFocusPolicy(Qt.NoFocus)
+        self.save_btn = CapButton("Save", ["Ctrl", "S"], None, "primary", t)
+        self.cancel_btn = CapButton("Cancel", ["Esc"], None, "ghost", t)
         h.addWidget(self.secret); h.addStretch(1); h.addWidget(self.cancel_btn); h.addWidget(self.save_btn)
         lay.addLayout(h)
         self.save_btn.clicked.connect(self.submit); self.cancel_btn.clicked.connect(self.cancelled.emit)
@@ -523,148 +533,223 @@ class FinderWindow(QWidget):
     # ---- layout
     def _build(self):
         t = self.t
+        look.load_fonts()
+        self.mono = look.mono_family()
         outer = QVBoxLayout(self); outer.setContentsMargins(SHADOW, SHADOW - 6, SHADOW, SHADOW + 6); outer.setSpacing(0)
         self.card = QFrame(); self.card.setObjectName("card")
-        sh = QGraphicsDropShadowEffect(self.card); sh.setBlurRadius(SHADOW * 1.6); sh.setOffset(0, 6)
-        sh.setColor(QColor(0, 0, 0, 110 if t is DARK else 70))
+        sh = QGraphicsDropShadowEffect(self.card); sh.setBlurRadius(SHADOW * 1.8); sh.setOffset(0, 10)
+        sh.setColor(QColor(0, 0, 0, 120 if t is DARK else 34))
         self.card.setGraphicsEffect(sh)
         outer.addWidget(self.card)
-        root = QVBoxLayout(self.card); root.setContentsMargins(0, 0, 0, 0); root.setSpacing(0)
-        top = QHBoxLayout(); top.setContentsMargins(16, 12, 12, 10); top.setSpacing(10)
+        root = QVBoxLayout(self.card); root.setContentsMargins(1, 1, 1, 1); root.setSpacing(0)
+
+        # search row: the field (amber edge, soft amber ring), Send with its keys, the gear
+        topw = QWidget(); topw.setObjectName("topRow")
+        top = QHBoxLayout(topw); top.setContentsMargins(16, 12, 16, 12); top.setSpacing(8)
+        ring = QFrame(); ring.setObjectName("ring")
+        rl = QHBoxLayout(ring); rl.setContentsMargins(0, 0, 0, 0)
+        field = QFrame(); field.setObjectName("field")
+        fl = QHBoxLayout(field); fl.setContentsMargins(12, 0, 8, 0); fl.setSpacing(10)
+        mag = QLabel(); mag.setPixmap(look.icon_pixmap("search", t["t3"], 18)); mag.setFixedSize(18, 18)
         self.edit = QLineEdit(); self.edit.setObjectName("search")
         self.edit.setPlaceholderText("Search files and notes. Use * and ?   e.g. WIP*.pptx q3")
-        self.send = QPushButton("Send  Ctrl+S"); self.send.setObjectName("primary"); self.send.setFocusPolicy(Qt.NoFocus)
+        fl.addWidget(mag); fl.addWidget(self.edit, 1)
+        rl.addWidget(field)
+        self.send = CapButton("Send", ["Ctrl", "S"], None, "primary", t)
         self.send.setToolTip("Save what you typed, or the clipboard, as a note")
         self.send.clicked.connect(self.begin_save)
-        self.gear = QPushButton("⚙"); self.gear.setObjectName("gear"); self.gear.setFocusPolicy(Qt.NoFocus); self.gear.setCursor(Qt.PointingHandCursor)
+        self.gear = CapButton("", None, "settings", "icon", t)
         self.gear.setToolTip("Settings  Ctrl+,"); self.gear.clicked.connect(self.settings_requested.emit)
-        top.addWidget(self.edit, 1); top.addWidget(self.send); top.addWidget(self.gear)
-        root.addLayout(top)
+        top.addWidget(ring, 1); top.addWidget(self.send); top.addWidget(self.gear)
+        root.addWidget(topw)
 
-        self.panel = SavePanel(); self.panel.saved.connect(self._save_note); self.panel.cancelled.connect(self.close_panel)
+        self.panel = SavePanel(t); self.panel.saved.connect(self._save_note); self.panel.cancelled.connect(self.close_panel)
         root.addWidget(self.panel)
 
-        chips = QHBoxLayout(); chips.setContentsMargins(16, 0, 16, 0); chips.setSpacing(16)
+        # filters in three groups: time | file type | source
+        chips = QHBoxLayout(); chips.setContentsMargins(16, 0, 16, 8); chips.setSpacing(4)
         self.chip_btns = {}
+
+        def sep():
+            f = QFrame(); f.setObjectName("groupSep"); f.setFixedSize(1, 16)
+            chips.addSpacing(8); chips.addWidget(f); chips.addSpacing(8)
         for key, label in CHIPS:
+            if key in ("ppt", "notes"):
+                sep()
             b = QPushButton(label); b.setObjectName("chip"); b.setCheckable(True); b.setFocusPolicy(Qt.NoFocus)
+            b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _=False, k=key: self.set_mode(k))
             self.chip_btns[key] = b; chips.addWidget(b)
             if key == "recent":
-                self.date_btn = QToolButton(); self.date_btn.setObjectName("chip"); self.date_btn.setText("Date ▾")
+                self.date_btn = QToolButton(); self.date_btn.setObjectName("chip"); self.date_btn.setText("Date")
+                self.date_btn.setIcon(look.icon("chevron-down", t["t3"], 14)); self.date_btn.setIconSize(QSize(14, 14))
+                self.date_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); self.date_btn.setLayoutDirection(Qt.RightToLeft)
                 self.date_btn.setPopupMode(QToolButton.InstantPopup); self.date_btn.setFocusPolicy(Qt.NoFocus)
-                self.date_btn.setMenu(self._date_menu()); chips.addWidget(self.date_btn)
+                self.date_btn.setCursor(Qt.PointingHandCursor)
+                self.date_menu = self._date_menu()
+                self.date_btn.setMenu(self.date_menu); chips.addWidget(self.date_btn)
         chips.addStretch(1)
         self.chip_btns["all"].setChecked(True)
-        chipw = QWidget(); chipw.setLayout(chips); chipw.setObjectName("chipRow")
+        chipw = QWidget(); chipw.setLayout(chips); chipw.setObjectName("chipRow"); chipw.setFixedHeight(44)
         root.addWidget(chipw)
 
         self.delegate = ResultDelegate(t)
         locs = [f["path"].rstrip("\\/") or f["path"] for f in self.cfg["folders"] if f.get("enabled", True) and f.get("source", "local") != "network"]
         nets = [f["path"].rstrip("\\/") or f["path"] for f in self.cfg["folders"] if f.get("enabled", True) and f.get("source") == "network"]
         self.cols = [
-            Column("local", "Local", "  ".join(locs), t, self.delegate),
-            Column("network", "Network", "  ".join(nets), t, self.delegate),
-            Column("notes", "Notes", "", t, self.delegate),
+            Column("local", "Local", locs, t, self.delegate),
+            Column("network", "Network", nets, t, self.delegate),
+            Column("notes", "Notes", [], t, self.delegate),
         ]
         body = QHBoxLayout(); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(0)
+        visible = [c for i, c in enumerate(self.cols) if self.col_on[i]]
         for i, c in enumerate(self.cols):
             c.setVisible(self.col_on[i])
+            c.setProperty("last", "true" if visible and c is visible[-1] else "false")
             c.selected.connect(self._clicked); c.activated.connect(lambda e: self.act_primary())
             c.back.clicked.connect(self.collapse)
-            body.addWidget(c, 1)
+            body.addWidget(c, 2 if i == 2 else 3)  # 0.1.7: Notes holds few rows, so it is narrower
         self.colbox = QWidget(); self.colbox.setLayout(body); self.colbox.setObjectName("colbox")
         root.addWidget(self.colbox, 1)
         for c in self.cols:
             c.context.connect(self._context_menu)
 
-        foot = QHBoxLayout(); foot.setContentsMargins(12, 6, 12, 6); foot.setSpacing(6)
-        self.picked_btn = QToolButton(); self.picked_btn.setObjectName("pickedBtn"); self.picked_btn.setText("▴ Folders")
-        self.picked_btn.setFocusPolicy(Qt.NoFocus); self.picked_btn.setCursor(Qt.PointingHandCursor)
+        # bottom bar: Folders, the actions with their keys, then the status line
+        foot = QHBoxLayout(); foot.setContentsMargins(12, 0, 12, 0); foot.setSpacing(2)
+        self.picked_btn = CapButton("Folders", ["Ctrl", "G"], "chevron-up", "boxed", t)
         self.picked_btn.setToolTip("Your picked folders  Ctrl+G")
         self.picked_btn.clicked.connect(self.show_picked_menu)
         foot.addWidget(self.picked_btn)
-        sep = QFrame(); sep.setObjectName("footSep"); sep.setFixedSize(1, 18); foot.addWidget(sep)
-        self.actions = QHBoxLayout(); self.actions.setSpacing(6)
+        sep2 = QFrame(); sep2.setObjectName("groupSep"); sep2.setFixedSize(1, 16)
+        foot.addSpacing(8); foot.addWidget(sep2); foot.addSpacing(8)
+        self.actions = QHBoxLayout(); self.actions.setSpacing(2)
         self.btns = {}
-        for key, label in [("open", "Open  ⏎"), ("folder", "Open folder  Ctrl+⏎"), ("copy", "Copy path  Ctrl+C"), ("versions", "Versions  Ctrl+H"),
-                           ("pick", "Pick folder  Ctrl+D"), ("reveal", "Reveal  Ctrl+R"), ("pin", "Keep forever  Ctrl+P"), ("delete", "Delete  Del")]:
-            b = QPushButton(label); b.setObjectName("act"); b.setFocusPolicy(Qt.NoFocus); b.setCursor(Qt.PointingHandCursor)
+        for key, label, keys in [("open", "Open", ["enter"]), ("folder", "Open folder", ["Ctrl", "enter"]), ("copy", "Copy path", ["Ctrl", "C"]),
+                                 ("versions", "Versions", ["Ctrl", "H"]), ("pick", "Pick folder", ["Ctrl", "D"]), ("reveal", "Reveal", ["Ctrl", "R"]),
+                                 ("pin", "Keep forever", ["Ctrl", "P"]), ("delete", "Delete", ["Del"])]:
+            b = CapButton(label, keys, None, "ghost", t)
             self.btns[key] = b; self.actions.addWidget(b)
         self.btns["open"].clicked.connect(self.act_primary); self.btns["folder"].clicked.connect(self.act_folder)
         self.btns["copy"].clicked.connect(self.act_copy); self.btns["versions"].clicked.connect(self.show_versions)
         self.btns["reveal"].clicked.connect(self.toggle_reveal); self.btns["pin"].clicked.connect(self.act_pin)
         self.btns["delete"].clicked.connect(self.act_delete); self.btns["pick"].clicked.connect(self.act_pick)
         foot.addLayout(self.actions); foot.addStretch(1)
-        self.status = QLabel(""); self.status.setObjectName("status"); foot.addWidget(self.status)
-        self.week = QLabel(""); self.week.setObjectName("weekBadge"); self.week.setAlignment(Qt.AlignCenter)
-        foot.addSpacing(4); foot.addWidget(self.week)
+
+        sbox = QHBoxLayout(); sbox.setSpacing(8); sbox.setContentsMargins(8, 0, 4, 0)
+        self.status = StatusText(t)
+        self.live_dot = QLabel("·"); self.live_dot.setObjectName("statusSep")
+        self.live_box = QWidget(); lb = QHBoxLayout(self.live_box); lb.setContentsMargins(0, 0, 0, 0); lb.setSpacing(4)
+        self.live_lay = lb
+        self.live_tags = []
+        self.clip_dot = QLabel("·"); self.clip_dot.setObjectName("statusSep")
+        self.clip = QLabel(""); self.clip.setObjectName("status")
+        self.week = DriveTag("", False, t)
+        for w in (self.status, self.live_dot, self.live_box, self.clip_dot, self.clip, self.week):
+            sbox.addWidget(w)
+        self.live_dot.hide(); self.live_box.hide()
+        foot.addLayout(sbox)
         self.week.setVisible(bool(self.cfg.get("show_week_badge", True)))
         self._update_week()
-        self.footw = QWidget(); self.footw.setLayout(foot); self.footw.setObjectName("foot")
+        self.footw = QWidget(); self.footw.setLayout(foot); self.footw.setObjectName("foot"); self.footw.setFixedHeight(48)
+        # the bottom bar never makes the window wider than its set size: _fit_footer drops extras instead
+        self.footw.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed); self.footw.setMinimumWidth(0)
+        self.footw.installEventFilter(self)
         root.addWidget(self.footw)
+
+    def set_live(self, labels):
+        """labels from the watcher, like ['F:', 'D: (USN)']. Shown as drive tags with a green dot,
+        in the column heads and in the status line ('live [F:] USN')."""
+        roots = [lb.replace("(USN)", "").strip() for lb in (labels or [])]
+        for c in self.cols:
+            c.set_live(roots)
+        while self.live_lay.count():
+            it = self.live_lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        if not labels:
+            self.live_dot.hide(); self.live_box.hide(); return
+        word = QLabel("live"); word.setObjectName("status"); self.live_lay.addWidget(word)
+        for lb in labels:
+            root = lb.replace("(USN)", "").strip()
+            self.live_lay.addWidget(DriveTag(root, True, self.t))
+            if "(USN)" in lb:
+                u = QLabel("USN"); u.setObjectName("status"); u.setToolTip("Live through the Windows change journal (USN)")
+                self.live_lay.addWidget(u)
+        self.live_dot.show(); self.live_box.show()
+        self._fit_footer_soon()
 
     def _style(self):
         t = self.t
         fam = str(self.cfg.get("font", "Calibri")).replace("'", "")
-        self.setFont(QFont(fam))
+        fs = float(self.cfg.get("font_size", 11))
+        small = max(7.5, round(fs * 0.82, 1))
+        self.setFont(QFont(fam, int(round(fs))))
+        look.quiet_palette(self, t)
+        mono = self.mono
+        for b in [self.send, self.gear, self.picked_btn] + list(self.btns.values()) + [c.back for c in self.cols] + [self.panel.save_btn, self.panel.cancel_btn]:
+            b.setFont(sized(QFont(fam), fs * (0.95 if b.kind == "primary" else 0.88)))
+        for tag in [self.week] + [tg for c in self.cols for tg in c.tags]:
+            tag.set_point_size(max(7.5, fs * 0.75))
         self.setStyleSheet(f"""
         FinderWindow {{ background:transparent; }}
-        QFrame#card {{ background:{t['surface']}; border:1px solid {t['line']}; border-radius:16px; }}
-        QWidget {{ color:{t['fg']}; font-family:'{fam}','Segoe UI Variable Text','Segoe UI'; font-size:{self.cfg.get('font_size', 11)}pt; }}
-        QToolTip {{ background:{t['field']}; color:{t['fg']}; border:1px solid {t['line']}; border-radius:6px; padding:4px 8px; }}
-        QLineEdit#search {{ background:{t['field']}; border:1px solid {t['line']}; border-radius:12px; padding:8px 14px;
-                            font-size:{int(self.cfg.get('font_size', 11)) + 5}pt; selection-background-color:{t['accent']}; selection-color:#ffffff; }}
-        QLineEdit#search:focus {{ border:2px solid {t['ring']}; padding:7px 13px; }}
-        QPushButton#primary {{ background:{t['btn']}; color:#ffffff; border:0; border-radius:11px; padding:9px 18px; font-weight:600; }}
-        QPushButton#primary:hover {{ background:{t['btnhover']}; }}
-        QPushButton#primary:pressed {{ background:{t['btn']}; padding-top:10px; padding-bottom:8px; }}
-        QPushButton#gear {{ background:{t['field']}; border:1px solid {t['line']}; border-radius:11px; padding:5px 11px; color:{t['muted']}; font-size:14pt; }}
-        QPushButton#gear:hover {{ background:{t['surface2']}; color:{t['fg']}; }}
-        QWidget#chipRow {{ background:transparent; border:0; border-bottom:1px solid {t['line']}; }}
-        QPushButton#chip, QToolButton#chip {{ background:transparent; border:1px solid transparent; border-radius:8px; padding:4px 12px;
-                                              margin:4px 0 8px 0; color:{t['fg']}; font-weight:500; }}
-        QPushButton#chip:hover, QToolButton#chip:hover {{ background:{t['surface2']}; }}
-        QPushButton#chip:checked {{ background:{t['field']}; border:1px solid {t['line']}; font-weight:600; }}
-        QToolButton#chip::menu-indicator {{ image:none; }}
-        QToolButton#chip[active="true"] {{ background:{t['selsoft']}; color:{t['accent']}; border:1px solid transparent; }}
+        QFrame#card {{ background:{t['win']}; border:1px solid {t['line2']}; border-radius:16px; }}
+        QWidget {{ color:{t['t1']}; font-family:'{fam}','Segoe UI Variable Text','Segoe UI'; font-size:{fs}pt; }}
+        QToolTip {{ background:{t['pop']}; color:{t['t1']}; border:1px solid {t['line2']}; border-radius:6px; padding:4px 8px; }}
+        QWidget#topRow {{ background:{t['chrome']}; border-top-left-radius:15px; border-top-right-radius:15px; }}
+        QFrame#ring {{ background:{t['ring']}; border:0; border-radius:13px; padding:3px; }}
+        QFrame#field {{ background:{t['win']}; border:1px solid {t['accent']}; border-radius:10px; min-height:38px; max-height:38px; }}
+        QLineEdit#search {{ background:transparent; border:0; padding:0; font-size:{fs + 1}pt;
+                            selection-background-color:{t['mark']}; selection-color:{t['t1']}; }}
+        QWidget#chipRow {{ background:{t['chrome']}; border:0; border-bottom:1px solid {t['line']}; }}
+        QPushButton#chip, QToolButton#chip {{ background:transparent; border:1px solid transparent; border-radius:6px; padding:0 10px;
+                                              min-height:26px; max-height:26px; color:{t['t2']}; font-size:{fs * 0.93:.1f}pt; }}
+        QToolButton#chip {{ padding:0 8px 0 10px; }}
+        QPushButton#chip:hover, QToolButton#chip:hover {{ background:{t['raised']}; color:{t['t1']}; }}
+        QPushButton#chip:checked {{ background:{t['win'] if t is LIGHT else t['raised']}; border:1px solid {t['line2']}; color:{t['t1']}; font-weight:500; }}
+        QToolButton#chip::menu-indicator {{ image:none; width:0; }}
+        QToolButton#chip[active="true"] {{ background:{t['win'] if t is LIGHT else t['raised']}; border:1px solid {t['line2']}; color:{t['accent']}; font-weight:500; }}
+        QFrame#groupSep {{ background:{t['line2']}; border:0; }}
         QFrame {{ background:transparent; }}
-        Column {{ border-right:1px solid {t['line']}; }}
-        QLabel#colTitle {{ font-weight:600; color:{t['fg']}; }}
-        QLabel#colSub {{ font-size:{max(8, int(self.cfg.get('font_size', 11)) - 2)}pt; color:{t['muted']}; }}
-        QLabel#big {{ font-size:18pt; font-weight:600; padding:0 14px; }}
-        QLabel#empty {{ color:{t['muted']}; padding:14px; }}
-        QLabel#status {{ color:{t['muted']}; font-size:{max(8, int(self.cfg.get('font_size', 11)) - 2)}pt; }}
-        QPushButton#link {{ background:transparent; border:0; color:{t['accent']}; font-weight:500; }}
-        QPushButton#act {{ background:{t['field']}; border:1px solid {t['line']}; border-radius:8px; padding:4px 10px;
-                           font-size:{max(8, int(self.cfg.get('font_size', 11)) - 2)}pt; }}
-        QPushButton#act:hover {{ background:{t['surface2']}; }}
-        QPushButton#act:pressed {{ background:{t['selsoft']}; }}
-        QWidget#foot {{ background:{t['bg']}; border-top:1px solid {t['line']}; border-bottom-left-radius:15px; border-bottom-right-radius:15px; }}
-        QToolButton#pickedBtn {{ background:transparent; border:1px solid transparent; border-radius:8px; padding:3px 9px;
-                                 color:{t['accent']}; font-weight:600; font-size:{max(8, int(self.cfg.get('font_size', 11)) - 2)}pt; }}
-        QToolButton#pickedBtn:hover {{ background:{t['surface2']}; }}
-        QFrame#footSep {{ background:{t['line']}; border:0; }}
-        QLabel#weekBadge {{ background:{t['selsoft']}; color:{t['accent']}; border-radius:9px; padding:1px 8px; font-weight:700;
-                            font-size:{max(8, int(self.cfg.get('font_size', 11)) - 2)}pt; }}
-        QFrame#savePanel {{ background:{t['bg']}; border-bottom:1px solid {t['line']}; }}
-        QFrame#savePanel QLineEdit, QFrame#savePanel QPlainTextEdit {{ background:{t['field']}; border:1px solid {t['line']}; border-radius:8px; padding:5px 9px; }}
-        QFrame#savePanel QLineEdit:focus, QFrame#savePanel QPlainTextEdit:focus {{ border:2px solid {t['ring']}; padding:4px 8px; }}
-        QListWidget {{ background:transparent; outline:0; }}
-        QScrollBar:vertical {{ width:9px; background:transparent; margin:2px; }}
-        QScrollBar::handle:vertical {{ background:{t['line']}; border-radius:3px; min-height:30px; }}
-        QScrollBar::handle:vertical:hover {{ background:{t['muted']}; }}
+        QWidget#colbox {{ background:{t['win']}; }}
+        Column {{ border:0; border-right:1px solid {t['line']}; }}
+        Column[last="true"] {{ border-right:0; }}
+        QLabel#colTitle {{ font-weight:500; font-size:{fs * 0.93:.1f}pt; }}
+        QLabel#colCount {{ font-family:'{mono}'; font-size:{small}pt; color:{t['t3']}; }}
+        QLabel#colHint {{ font-size:{small}pt; color:{t['t3']}; padding:0 20px; }}
+        QLabel#big {{ font-family:'{mono}'; font-size:16pt; padding:0 20px; color:{t['t2']}; }}
+        QLabel#empty {{ color:{t['t3']}; padding:12px 20px; }}
+        QLabel#status {{ color:{t['t3']}; font-size:{small}pt; }}
+        StatusText {{ font-size:{small}pt; }}
+        QLabel#statusSep {{ color:{t['line2']}; font-size:{small}pt; }}
+        QWidget#foot {{ background:{t['chrome']}; border-top:1px solid {t['line']}; border-bottom-left-radius:15px; border-bottom-right-radius:15px; }}
+        QFrame#savePanel {{ background:{t['chrome']}; border-bottom:1px solid {t['line']}; }}
+        QFrame#savePanel QLabel {{ color:{t['t3']}; font-size:{small}pt; }}
+        QFrame#savePanel QLineEdit, QFrame#savePanel QPlainTextEdit {{ background:{t['win']}; border:1px solid {t['line2']}; border-radius:8px; padding:5px 9px;
+                                                                     selection-background-color:{t['mark']}; selection-color:{t['t1']}; }}
+        QFrame#savePanel QLineEdit:focus, QFrame#savePanel QPlainTextEdit:focus {{ border:1px solid {t['accent']}; }}
+        QFrame#savePanel QCheckBox {{ color:{t['t2']}; font-size:{fs * 0.9:.1f}pt; }}
+        QCheckBox::indicator {{ width:14px; height:14px; border:1px solid {t['line2']}; border-radius:4px; background:{t['win']}; }}
+        QCheckBox::indicator:hover {{ border:1px solid {t['t3']}; }}
+        QCheckBox::indicator:checked {{ background:{t['pri']}; border:1px solid {t['pri']}; image:url({look.icon_file("check", t["prifg"], 12)}); }}
+        QCheckBox::indicator:disabled {{ background:{t['chrome']}; border:1px solid {t['line']}; }}
+        QCheckBox::indicator:checked:disabled {{ background:{t['line2']}; border:1px solid {t['line2']}; }}
+        QListWidget {{ background:transparent; outline:0; border:0; }}
+        QScrollBar:vertical {{ width:8px; background:transparent; margin:2px; }}
+        QScrollBar::handle:vertical {{ background:{t['line2']}; border-radius:3px; min-height:30px; }}
+        QScrollBar::handle:vertical:hover {{ background:{t['t3']}; }}
         QScrollBar::add-line, QScrollBar::sub-line {{ height:0; }}
         QScrollBar::add-page, QScrollBar::sub-page {{ background:transparent; }}
-        QMenu {{ background:{t['field']}; border:1px solid {t['line']}; border-radius:10px; padding:5px; }}
-        QMenu::item {{ padding:5px 22px 5px 12px; border-radius:6px; }}
-        QMenu::item:selected {{ background:{t['btn']}; color:#ffffff; }}
-        QMenu::item:disabled {{ color:{t['muted']}; }}
-        QMenu::separator {{ height:1px; background:{t['line']}; margin:4px 8px; }}
         """)
+        self.delegate.mono = mono
+
+    def _menu(self):
+        """A menu with the 0.1.7 look: rounded, quiet hover, shortcuts as keycaps."""
+        fam = str(self.cfg.get("font", "Calibri")).replace("'", "")
+        f = sized(QFont(fam), float(self.cfg.get("font_size", 11)) * 0.93)
+        return look.style_menu(QMenu(), self.t, f)
 
     def _date_menu(self):
-        m = QMenu(self)
+        m = self._menu()
         def add(menu, label, token):
             menu.addAction(label, lambda: self.insert_token(token))
         for label, tok in [("Today", "d:today"), ("Yesterday", "d:yesterday"), ("This week", "d:week"), ("Last week", "d:lastweek"), ("Last 30 days", "d:30d")]:
@@ -765,7 +850,7 @@ class FinderWindow(QWidget):
         self.delegate.terms = terms_of(q)
         self.full = res["full"]
         self.populate()
-        self.date_btn.setText(("Date: " + q.date[2] + " ▾") if q.date else "Date ▾")
+        self.date_btn.setText(("Date: " + q.date[2]) if q.date else "Date")
         self.date_btn.setProperty("active", "true" if q.date else "false")
         self.date_btn.style().unpolish(self.date_btn); self.date_btn.style().polish(self.date_btn)
         self.last_ms = res["ms"]
@@ -892,11 +977,6 @@ class FinderWindow(QWidget):
             self.hide()
 
     # ---- keys
-    def eventFilter(self, obj, ev):
-        if obj is self.edit and ev.type() == QEvent.KeyPress and self._key(ev):
-            return True
-        return super().eventFilter(obj, ev)
-
     def _key(self, ev) -> bool:
         k, m = ev.key(), ev.modifiers()
         ctrl, alt, shift = bool(m & Qt.ControlModifier), bool(m & Qt.AltModifier), bool(m & Qt.ShiftModifier)
@@ -946,15 +1026,68 @@ class FinderWindow(QWidget):
         return self.cols[self.cur].entry()
 
     def toast(self, text, ms=3000):
-        self.status.setText(text)
+        self._show_status(text)
         QTimer.singleShot(ms, self._update_status)
 
+    def _show_status(self, text):
+        self.status.setText(text)
+        self.status.setVisible(bool(text))
+        self._fit_footer_soon()
+
     def _update_status(self):
-        parts = []
-        if self.index_status:
-            parts.append(self.index_status)
-        parts.append("Clipboard on" if self.watcher.active else "Clipboard paused")
-        self.status.setText("   ·   ".join(parts))
+        self._show_status(self.index_status)
+        self.clip_dot.setVisible(bool(self.index_status) or self.live_box.isVisibleTo(self))
+        self.clip.setText("Clipboard on" if self.watcher.active else "Clipboard paused")
+        self._fit_footer_soon()
+
+    def _fit_footer_soon(self):
+        if not getattr(self, "_fit_pending", False):
+            self._fit_pending = True
+            QTimer.singleShot(0, self._fit_footer)
+
+    def _fit_footer(self):
+        """Fits the bottom bar into the window: first the clipboard note goes, then the keycaps on the
+        action buttons, then the live drives. The status text takes what is left and ends in … if needed."""
+        self._fit_pending = False
+        if not hasattr(self, "footw"):
+            return
+        avail = self.footw.width() - 24
+        acts = [b for b in self.btns.values() if not b.isHidden()]
+        clip_on = bool(self.clip.text())
+        live_on = bool(self.live_lay.count())
+        status_full = self.status.sizeHint().width() if self.status.text() else 0
+        status_min = self.status.minimumSizeHint().width() if self.status.text() else 0
+
+        def need(compact, clip, live, full=False):
+            for b in acts + [self.picked_btn]:
+                b.set_compact(compact)
+            w = self.picked_btn.sizeHint().width() + 17 + sum(b.sizeHint().width() + 2 for b in acts) + 16
+            w += status_full if full else status_min
+            if live:
+                w += self.live_box.sizeHint().width() + 16
+            if clip:
+                w += self.clip.sizeHint().width() + 16
+            if self.week.isVisibleTo(self):
+                w += self.week.sizeHint().width() + 8
+            return w
+        plan = (False, clip_on, live_on)
+        for cand in ((False, clip_on, live_on, True), (False, False, live_on, True), (True, False, live_on, True),
+                     (True, False, live_on, False), (True, False, False, False)):
+            plan = cand
+            if need(*cand) <= avail:
+                break
+        compact, clip, live, _ = plan
+        need(compact, clip, live)
+        self.clip.setVisible(clip); self.clip_dot.setVisible(clip and (bool(self.status.text()) or live))
+        self.live_box.setVisible(live); self.live_dot.setVisible(live and bool(self.status.text()))
+
+    def eventFilter(self, obj, ev):  # noqa: F811  (the bottom bar's resize, then the search box keys)
+        if obj is getattr(self, "footw", None) and ev.type() == QEvent.Resize:
+            self._fit_footer_soon()
+            return False
+        if obj is self.edit and ev.type() == QEvent.KeyPress and self._key(ev):
+            return True
+        return QWidget.eventFilter(self, obj, ev)
 
     def set_index_status(self, text):
         self.index_status = text
@@ -976,19 +1109,20 @@ class FinderWindow(QWidget):
         for k, b in self.btns.items():
             b.setVisible(show[k])
         if e and e["type"] == "note":
-            self.btns["open"].setText("Copy  ⏎")
+            self.btns["open"].setText("Copy")
         elif e and e["type"] == "more":
-            self.btns["open"].setText("Show all  ⏎")
+            self.btns["open"].setText("Show all")
         elif e and e["type"] == "folder":
-            self.btns["open"].setText("Open in Explorer  ⏎")
+            self.btns["open"].setText("Open in Explorer")
         else:
-            self.btns["open"].setText("Open  ⏎")
+            self.btns["open"].setText("Open")
         if e and e["type"] == "folder":
-            self.btns["folder"].setText("Show in parent  Ctrl+⏎")
+            self.btns["folder"].setText("Show in parent")
         else:
-            self.btns["folder"].setText("Open folder  Ctrl+⏎")
+            self.btns["folder"].setText("Open folder")
         target = self.pick_target(e)
-        self.btns["pick"].setText(("Unpick folder" if target and self.is_picked(target) else "Pick folder") + "  Ctrl+D")
+        self.btns["pick"].setText("Unpick folder" if target and self.is_picked(target) else "Pick folder")
+        self._fit_footer_soon()
 
     def set_clipboard(self, text, private=False):
         self.watcher.suppress(1.5)
@@ -1106,7 +1240,7 @@ class FinderWindow(QWidget):
         e = self.entry()
         if not e or e["type"] != "file":
             return
-        menu = QMenu(self)
+        menu = self._menu()
         hist = search.file_history(self.conn, e["id"])
         head = menu.addAction(f"History of {e['name']}"); head.setEnabled(False)
         for h in hist[:12]:
@@ -1213,12 +1347,12 @@ class FinderWindow(QWidget):
 
     def build_picked_menu(self):
         t = self.t
-        m = QMenu(self)
+        m = self._menu()
         items = self.picked()
         if not items:
             a = m.addAction("No picked folders yet"); a.setEnabled(False)
         fm = QFontMetrics(m.font())
-        icons = {False: folder_icon(t["local"]), True: folder_icon(t["net"])}
+        icons = {False: folder_icon(t["t3"]), True: folder_icon(t["t3"])}
         for f in items:
             name = f["name"] or leaf(f["path"])
             shown = fm.elidedText(f["path"], Qt.ElideMiddle, 320)
@@ -1278,7 +1412,7 @@ class FinderWindow(QWidget):
     def build_context_menu(self, e):
         if not e or e.get("type") == "more":
             return None
-        m = QMenu(self)
+        m = self._menu()
         if e["type"] == "folder":
             m.addAction("Open in Explorer\tEnter", self.act_primary)
             m.addAction("Show in parent folder\tCtrl+Enter", self.act_folder)
