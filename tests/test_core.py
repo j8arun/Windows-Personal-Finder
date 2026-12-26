@@ -71,9 +71,9 @@ def test_change_creates_version_touch_does_not(env):
     assert st["changed"] == 1
     r = conn.execute("SELECT version FROM files WHERE name='notes_kepware.txt'").fetchone()
     assert r["version"] == 2
-    q = search.parse_query("4841", cfg)
+    q = search.parse_query('"4841"', cfg)  # quotes: search the text of the file
     assert [x["name"] for x in search.search_files(conn, q, cfg)] == ["notes_kepware.txt"]
-    assert search.search_files(conn, search.parse_query("4840", cfg), cfg) == []
+    assert search.search_files(conn, search.parse_query('"4840"', cfg), cfg) == []
 
 
 def test_delete_and_return(env):
@@ -83,7 +83,7 @@ def test_delete_and_return(env):
     f.unlink()
     st = indexer.scan_root(conn, rc, cfg)
     assert st["removed"] == 1
-    assert search.search_files(conn, search.parse_query("kepware", cfg), cfg)  # pptx text still matches
+    assert search.search_files(conn, search.parse_query('"kepware"', cfg), cfg)  # pptx text still matches
     f.write_text("back again", encoding="utf-8")
     indexer.scan_root(conn, rc, cfg)
     assert [r["name"] for r in search.search_files(conn, search.parse_query("notes_kepware", cfg), cfg)] == ["notes_kepware.txt"]
@@ -98,7 +98,9 @@ def test_missing_drive_keeps_files(env):
 
 
 def test_search_words_body_wildcards(env):
+    """auto_wildcard off: a plain word searches the name, the folder and the text (before 0.1.9)."""
     cfg, conn, rc, root = env
+    cfg["auto_wildcard"] = False
     indexer.scan_root(conn, rc, cfg)
     def names(text, **kw):
         return sorted(r["name"] for r in search.search_files(conn, search.parse_query(text, cfg), cfg, **kw))
@@ -115,6 +117,29 @@ def test_search_words_body_wildcards(env):
     assert names('"tag mapping"') == ["SOP_Tags.docx"]
     assert names("Line2") == ["SOP_Tags.docx"]  # folder match
     assert names("*Reports\\Line3\\*.xlsx") == ["Downtime_Log.xlsx"]
+
+
+def test_plain_word_works_like_stars(env):
+    """auto_wildcard on (default): drilling .xls finds the same files as *drilling* .xls."""
+    cfg, conn, rc, root = env
+    assert cfg["auto_wildcard"] is True
+    indexer.scan_root(conn, rc, cfg)
+    def names(text, **kw):
+        return sorted(r["name"] for r in search.search_files(conn, search.parse_query(text, cfg), cfg, **kw))
+    for plain, starred in [("downtime", "*downtime*"), ("wip report", "*wip* *report*"), ("v2", "*v2*"),
+                           ("line3 .pptx", "*line3* *.pptx*"), ("downtime .xlsx", "*downtime* *.xlsx*")]:
+        assert names(plain) == names(starred), plain
+    assert names("downtime") == ["Downtime_Log.xlsx"]  # name only: the pptx that mentions downtime inside is not listed
+    assert names("downtime .xlsx") == ["Downtime_Log.xlsx"]
+    assert names("compressor") == []  # only in the text of the xlsx
+    assert names('"compressor"') == ["Downtime_Log.xlsx"]  # quotes search the text too
+    assert names('"downtime"') == ["Downtime_Log.xlsx", "WIP_Report_Line3_Dec.pptx"]
+    assert names('"tag mapping"') == ["SOP_Tags.docx"]
+    assert names("Line2") == []  # the folder name alone no longer matches a file
+    assert names("Reports\\Line3\\Downtime") == ["Downtime_Log.xlsx"]  # a typed path matches the full path
+    assert names("wip*.pptx") == ["WIP_Report_Line3_Dec.pptx", "WIP_Report_Line3_Dec_v2.pptx"]  # own stars unchanged
+    assert names("downtime ext:xlsx") == ["Downtime_Log.xlsx"]
+    assert names("wip", type_filter="ppt") == ["WIP_Report_Line3_Dec.pptx", "WIP_Report_Line3_Dec_v2.pptx"]
 
 
 def test_family_grouping(env):
@@ -195,6 +220,9 @@ def test_wk_future_week_uses_last_year():
 
 def test_query_parts():
     q = search.parse_query('WIP*.pptx "two words" q3 ext:xlsx plain', CFG, TODAY)
+    assert q.patterns == ["WIP*.pptx", "*plain*"] and q.words == ["two words"] and q.plain == ["plain"]
+    assert q.exts == [".xlsx"] and q.date
+    q = search.parse_query('WIP*.pptx "two words" q3 ext:xlsx plain', dict(CFG, auto_wildcard=False), TODAY)
     assert q.patterns == ["WIP*.pptx"] and q.words == ["two words", "plain"] and q.exts == [".xlsx"] and q.date
 
 
@@ -252,6 +280,7 @@ def test_config_errors_and_defaults(tmp_path):
 def test_works_without_trigram(env):
     """Older Python/SQLite without the trigram tokenizer must still search correctly."""
     cfg, conn, rc, root = env
+    cfg["auto_wildcard"] = False
     db.set_meta(conn, "trigram", "0")
     indexer.scan_root(conn, rc, cfg)
     names = lambda t: sorted(r["name"] for r in search.search_files(conn, search.parse_query(t, cfg), cfg))

@@ -55,6 +55,7 @@ DEFAULTS = {
     "show_week_badge": True,
     "index_folders": True,
     "folder_rows": 3,
+    "auto_wildcard": True,  # 0.1.9: a plain word is matched as *word* on the file name
     "picked_folders": [],
     "watch_changes": True,
     "watch_delay_seconds": 2,

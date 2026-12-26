@@ -392,6 +392,8 @@ class SettingsDialog(QDialog):
         form.addRow("Year starts in", self.year_start)
         self.week_start = QComboBox(); self.week_start.addItems(["monday", "sunday"])
         form.addRow("Week starts on", self.week_start)
+        self.auto_wildcard = QCheckBox("Match typed words in file names, as if typed *word*")
+        form.addRow("Words", self.auto_wildcard)
         self.group = QCheckBox("Treat the same file name in different folders as one family")
         form.addRow("Versions", self.group)
         self.index_folders = QCheckBox("Show matching folders in search results")
@@ -399,6 +401,9 @@ class SettingsDialog(QDialog):
         self.folder_rows = QSpinBox(); self.folder_rows.setRange(0, 20)
         form.addRow("Folder rows above the files", self.folder_rows)
         lay.addLayout(form)
+        lay.addWidget(self._hint("With Words on, drilling .xls finds the same files as *drilling* .xls. To search the folder and "
+                                 "the text inside files too, put the word in quotes: \"drilling\". Off: every word searches the "
+                                 "file name, the folder and the text, as before 0.1.9."))
         lay.addWidget(self._hint("Folders are added to the index on the next scan of each drive (tray > Scan now does it straight away). "
                                  "They show when you type a word or a pattern, not in the Recent list."))
         lay.addWidget(QLabel("File types to index (comma separated)"))
@@ -455,6 +460,7 @@ class SettingsDialog(QDialog):
             self._pick_row(f.get("path", ""), f.get("name", ""))
         self.week_badge.setChecked(bool(c.get("show_week_badge", True)))
         self.index_folders.setChecked(bool(c.get("index_folders", True)))
+        self.auto_wildcard.setChecked(bool(c.get("auto_wildcard", True)))
         self.folder_rows.setValue(int(c.get("folder_rows", 3)))
         cols = c.get("columns", {})
         self.col_local.setChecked(cols.get("local", True)); self.col_net.setChecked(cols.get("network", True)); self.col_notes.setChecked(cols.get("notes", True))
@@ -522,6 +528,7 @@ class SettingsDialog(QDialog):
             "show_week_badge": self.week_badge.isChecked(),
             "index_folders": self.index_folders.isChecked(),
             "folder_rows": self.folder_rows.value(),
+            "auto_wildcard": self.auto_wildcard.isChecked(),
         }
 
     def _save(self):

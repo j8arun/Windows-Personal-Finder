@@ -3,6 +3,15 @@
 One pop-up window that searches your files, your own notes and your clipboard history together.
 Files are indexed in the background, so search results appear in milliseconds.
 
+## New in 0.1.9
+
+- **Typed words get the stars for you:** `drilling .xls` now finds exactly the same files as `*drilling* .xls`. Each word you type is matched anywhere in the file name, as if you had typed `*word*`, and a file must match every word.
+- **Searching inside files:** put the word in quotes, `"drilling"`, to also search folder names and the text inside files, as plain words did before. Phrases such as `"tag mapping"` work as before.
+- **Your own stars** (`WIP*.pptx`, `?OP*`) work exactly as before.
+- **Switch:** Settings, Search and dates, **Words**. Untick it to go back to the old way, where every word also searches folders and file text.
+
+Nothing else changed.
+
 ## New in 0.1.8
 
 - **Home and End work in the search box:** Home jumps to the start of what you typed and End to the end, and Shift + Home or Shift + End selects to there, like any text field. To jump to the first or last result, use **Ctrl + Home** and **Ctrl + End** (before, plain Home and End did that).
@@ -106,9 +115,11 @@ Open with the gear button, Ctrl+, or the tray menu. Folders and schedules, which
 
 ## What you can type
 
-- `wip` finds the word in file names, folders and the text inside files.
+- `wip` finds the word anywhere in file names, as if you typed `*wip*`. `drilling .xls` finds the same files as `*drilling* .xls`.
+- `"wip"` (in quotes) finds the word in file names, folders and the text inside files.
 - `WIP*.pptx`: `*` is any characters, `?` is one character, matched on the whole file name.
-- `"tag mapping"`: an exact phrase.
+- `"tag mapping"`: an exact phrase, in names, folders and file text.
+- Settings, Search and dates, **Words** off: plain words search names, folders and file text, as before 0.1.9.
 - `ext:xlsx`: only that file type.
 - Dates: `d:today d:yesterday d:week d:lastweek d:30d`, `wk:50`, `wk:50/2025`, `m:nov`, `m:11/2025`, `q3`, `h1`, `2026`.
   Combine freely: `WIP*.pptx q3 2026`. The Date menu just types these for you.

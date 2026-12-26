@@ -63,11 +63,11 @@ def test_new_file_and_edit_show_without_a_scan(live):
     f = root / "Reports" / "new_note.txt"
     f.write_text("opc ua endpoint 4840", encoding="utf-8")
     st = indexer.update_paths(conn, rc, cfg, [str(f)])
-    assert st["new"] == 1 and found(conn, cfg, "4840") == ["new_note.txt"]
+    assert st["new"] == 1 and found(conn, cfg, '"4840"') == ["new_note.txt"]
     f.write_text("opc ua endpoint 4841 edited", encoding="utf-8")
     os.utime(f, (time.time() + 5, time.time() + 5))
     st = indexer.update_paths(conn, rc, cfg, [str(f)])
-    assert st["changed"] == 1 and found(conn, cfg, "4841") == ["new_note.txt"] and found(conn, cfg, "4840") == []
+    assert st["changed"] == 1 and found(conn, cfg, '"4841"') == ["new_note.txt"] and found(conn, cfg, '"4840"') == []
 
 
 def test_saves_within_an_hour_are_one_version(live):

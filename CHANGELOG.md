@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.9
+- A plain typed word is matched as `*word*` on the file name, so `drilling .xls` gives the same result as `*drilling* .xls`. New setting `auto_wildcard` (Settings, Search and dates, Words), on by default.
+- A word or phrase in quotes still searches the file name, the folder and the text inside files. With Words off, every word does, as in 0.1.8.
+- Quoted text is never read as a date filter (`"q3"` searches for q3).
+- Folder results rank the same way for plain words (exact name first).
+- Tests: plain words against their starred form, quotes for file text, and the old behaviour with the setting off.
+
 ## 0.1.8
 - Home and End now move the cursor in the search box (start and end of the typed text); Shift + Home and Shift + End select, as in any text field. Before, the finder took them to jump to the first and last result, so the cursor never moved.
 - Jumping to the first and last result moved to Ctrl + Home and Ctrl + End.

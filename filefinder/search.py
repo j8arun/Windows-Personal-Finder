@@ -1,7 +1,9 @@
 """Turns what you type into SQL. Typing rules:
-  word            matches inside the file name, the folder, or the text of the file
+  word            matches inside the file name, as if typed *word* (setting "auto_wildcard", on by default)
+                  with auto_wildcard off: matches inside the file name, the folder, or the text of the file
   WIP*.pptx       * any characters, ? one character, matched on the whole file name
-  "two words"     an exact phrase
+  "two words"     an exact phrase, inside the file name, the folder, or the text of the file
+  "word"          one word in quotes also searches the folder and the text of the file
   ext:pptx        file type
 Folders whose own name matches the words or a wildcard are found too (search_folders).
   wk:50 m:nov q3 h1 2026 d:today   date filters (see daterange.py)"""
@@ -26,6 +28,7 @@ class Query:
     raw: str = ""
     words: list = field(default_factory=list)
     patterns: list = field(default_factory=list)
+    plain: list = field(default_factory=list)  # plain words that auto_wildcard turned into *word* patterns
     exts: list = field(default_factory=list)
     date: tuple = None  # (start, end, label)
 
@@ -38,19 +41,33 @@ def tokenize(text: str):
     return [a or b for a, b in re.findall(r'"([^"]+)"|(\S+)', text)]
 
 
+def tokenize_marked(text: str):
+    """(token, quoted) pairs."""
+    return [(a, True) if a else (b, False) for a, b in re.findall(r'"([^"]+)"|(\S+)', text)]
+
+
 def parse_query(text: str, cfg: dict, today=None) -> Query:
     q = Query(raw=text)
-    toks = tokenize(text)
-    specs, rest = daterange.split_tokens(toks)
+    auto = cfg.get("auto_wildcard", True)
+    marked = tokenize_marked(text)
+    specs, rest = daterange.split_tokens([t for t, quoted in marked if not quoted])
     q.date = daterange.resolve(specs, cfg, today)
-    for t in rest:
+    rest = set(rest)
+    for t, quoted in marked:
         low = t.lower()
-        if low.startswith(("ext:", "type:")):
+        if quoted:
+            q.words.append(t)  # "phrase" or "word": name, folder and file text
+        elif t not in rest:
+            continue  # a date filter
+        elif low.startswith(("ext:", "type:")):
             e = low.split(":", 1)[1].lstrip(".")
             if e:
                 q.exts.append("." + e)
         elif "*" in t or "?" in t:
             q.patterns.append(t)
+        elif auto:
+            q.patterns.append("*" + t + "*")  # drilling -> *drilling*: same result as typing the stars
+            q.plain.append(t)
         else:
             q.words.append(t)
     return q
@@ -226,7 +243,8 @@ def search_folders(conn, q: Query, cfg: dict, type_filter: str = "", recent_only
     sql = f"SELECT f.* FROM files f {hint} WHERE {' AND '.join(where)} ORDER BY f.mtime DESC LIMIT ?"
     args.append(limit * 20)
     rows = [dict(r) for r in conn.execute(sql, args)]
-    joined = " ".join(q.words).lower()
+    typed = q.words + q.plain
+    joined = " ".join(typed).lower()
 
     def rank(r):
         name = r["name"].lower()
@@ -234,7 +252,7 @@ def search_folders(conn, q: Query, cfg: dict, type_filter: str = "", recent_only
             return 0
         if joined and name.startswith(joined):
             return 1
-        if q.words and name.startswith(q.words[0].lower()):
+        if typed and name.startswith(typed[0].lower()):
             return 2
         return 3
     rows.sort(key=lambda r: (rank(r), -(max(r["mtime"] or 0, r.get("last_opened") or 0))))
