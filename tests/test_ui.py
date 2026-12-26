@@ -88,16 +88,44 @@ def test_keyboard_navigation(qapp, win):
     assert c.list.currentRow() == 0
     QTest.keyClick(win.edit, Qt.Key_Down); assert c.list.currentRow() == 1
     QTest.keyClick(win.edit, Qt.Key_PageDown); assert c.list.currentRow() == 9
-    QTest.keyClick(win.edit, Qt.Key_End); assert c.list.currentRow() == c.list.count() - 1
-    QTest.keyClick(win.edit, Qt.Key_Home); assert c.list.currentRow() == 0
+    QTest.keyClick(win.edit, Qt.Key_End, Qt.ControlModifier); assert c.list.currentRow() == c.list.count() - 1
+    QTest.keyClick(win.edit, Qt.Key_Home, Qt.ControlModifier); assert c.list.currentRow() == 0
     QTest.keyClick(win.edit, Qt.Key_Tab); assert win.cur == 1 and win.cols[1].list.currentRow() == 0
     QTest.keyClick(win.edit, Qt.Key_Backtab); assert win.cur == 0
     QTest.keyClick(win.edit, Qt.Key_2, Qt.ControlModifier); assert win.cur == 1
 
 
+def test_home_end_move_the_cursor_in_the_search_box(qapp, win):
+    """0.1.8: Home and End move the text cursor (Shift selects), and leave the selected result alone."""
+    type_text(win, "wip report"); wait(qapp, win)
+    c = win.cols[0]
+    QTest.keyClick(win.edit, Qt.Key_Down); QTest.keyClick(win.edit, Qt.Key_Down)
+    row = c.list.currentRow()
+    assert row == 2 and win.edit.cursorPosition() == len("wip report")
+    QTest.keyClick(win.edit, Qt.Key_Home)
+    assert win.edit.cursorPosition() == 0 and c.list.currentRow() == row
+    QTest.keyClick(win.edit, Qt.Key_End)
+    assert win.edit.cursorPosition() == len("wip report") and c.list.currentRow() == row
+    QTest.keyClick(win.edit, Qt.Key_Home, Qt.ShiftModifier)
+    assert win.edit.selectedText() == "wip report" and c.list.currentRow() == row
+    QTest.keyClick(win.edit, Qt.Key_End)  # drops the selection, cursor at the end
+    QTest.keyClick(win.edit, Qt.Key_Left); QTest.keyClick(win.edit, Qt.Key_Left)
+    QTest.keyClick(win.edit, Qt.Key_End, Qt.ShiftModifier)
+    assert win.edit.selectedText() == "rt" and c.list.currentRow() == row
+    QTest.keyClick(win.edit, Qt.Key_End)
+    QTest.keyClick(win.edit, Qt.Key_Home); QTest.keyClicks(win.edit, "x")
+    assert win.edit.text() == "xwip report"  # typing lands at the start
+    # Ctrl + Home and Ctrl + End still jump to the first and last result
+    win.edit.setText("wip"); wait(qapp, win)
+    QTest.keyClick(win.edit, Qt.Key_End, Qt.ControlModifier)
+    assert c.list.currentRow() == c.list.count() - 1 and win.edit.text() == "wip"
+    QTest.keyClick(win.edit, Qt.Key_Home, Qt.ControlModifier)
+    assert c.list.currentRow() == 0 and win.edit.text() == "wip"
+
+
 def test_expand_and_collapse(qapp, win):
     type_text(win, "wip"); wait(qapp, win)
-    QTest.keyClick(win.edit, Qt.Key_End)  # the "+ more" row
+    QTest.keyClick(win.edit, Qt.Key_End, Qt.ControlModifier)  # the "+ more" row
     QTest.keyClick(win.edit, Qt.Key_Return)
     assert win.expanded == 0 and win.cols[0].list.count() == 30
     assert not win.cols[1].list.isVisible() or win.cols[1].big.isVisibleTo(win)
@@ -310,6 +338,34 @@ def test_017_bottom_bar_fits_and_live_tags(qapp, win):
     assert win.cols[0].tags and not win.cols[1].tags[0].live  # network drives never get the live dot
     win.set_live([])
     assert not win.live_box.isVisibleTo(win)
+
+
+@pytest.mark.parametrize("w,h", [(700, 900), (900, 600), (1300, 700)])
+def test_018_window_size_from_settings_holds(qapp, win, w, h):
+    """0.1.8 check: the width and height set in Settings are the window's size, with the bottom bar's
+    status and live tags showing (0.1.6 forced about 1330 px wide whatever was set)."""
+    win.hide()
+    cfg = dict(win.cfg); cfg["window"] = {"width": w, "height": h}
+    w2 = FinderWindow(cfg, win.conn, win.notes, win.watcher)
+    try:
+        w2.show_finder(); w2.set_live(["F: (USN)"])
+        w2.set_index_status("184,220 files, 9,430 folders · scanned 20 Dec 19:15")
+        wait(qapp, w2, 300)
+        assert abs(w2.card.width() - w) <= 2 and abs(w2.card.height() - h) <= 2
+    finally:
+        w2.hide(); w2.deleteLater()
+
+
+def test_018_narrow_width_opens_at_narrowest(qapp, win):
+    """A width below what the search row needs (600) opens at the narrowest size, not the old 1330 px."""
+    win.hide()
+    cfg = dict(win.cfg); cfg["window"] = {"width": 600, "height": 900}
+    w2 = FinderWindow(cfg, win.conn, win.notes, win.watcher)
+    try:
+        w2.show_finder(); wait(qapp, w2, 300)
+        assert w2.card.width() <= 760 and abs(w2.card.height() - 900) <= 2
+    finally:
+        w2.hide(); w2.deleteLater()
 
 
 def test_017_menus_use_keycaps_style(qapp, win):

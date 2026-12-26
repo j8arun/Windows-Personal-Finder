@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.8
+- Home and End now move the cursor in the search box (start and end of the typed text); Shift + Home and Shift + End select, as in any text field. Before, the finder took them to jump to the first and last result, so the cursor never moved.
+- Jumping to the first and last result moved to Ctrl + Home and Ctrl + End.
+- Window size: checked that the width and height set in Settings hold (700, 900 and 1300 px wide). The 0.1.6 bug where the bottom bar forced about 1330 px was already fixed in 0.1.7; tests now guard it. Settings, Appearance explains the narrowest width (about 650 px with 11 pt text).
+- README Keys table updated; tests for the new keys and the window size.
+
 ## 0.1.7
 - New look (restyle only, no feature changes), in light and dark: quiet grey surfaces, black (light) or off-white (dark) Send and Save buttons, amber edge and ring on the search box.
 - Matched text gets an amber highlighter band in names, folder paths and note previews, instead of blue text.

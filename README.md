@@ -3,6 +3,13 @@
 One pop-up window that searches your files, your own notes and your clipboard history together.
 Files are indexed in the background, so search results appear in milliseconds.
 
+## New in 0.1.8
+
+- **Home and End work in the search box:** Home jumps to the start of what you typed and End to the end, and Shift + Home or Shift + End selects to there, like any text field. To jump to the first or last result, use **Ctrl + Home** and **Ctrl + End** (before, plain Home and End did that).
+- **Window size:** the width and height in Settings, Appearance are the finder's size. In 0.1.6 the bottom bar forced the window to about 1330 px wide whatever you set; 0.1.7 already fixed that, and 0.1.8 adds a test for it. The narrowest the finder goes is about 650 px with 11 pt text (the search row and filters need the room), so a smaller width opens at that size. Settings now says so under Window size.
+
+Nothing else changed.
+
 ## New in 0.1.7
 
 - **A quieter look**, light and dark. The blue is gone: plain grey surfaces, a black Send button (off-white in dark), and colour only where it tells you something.
@@ -76,7 +83,9 @@ Open with the gear button, Ctrl+, or the tray menu. Folders and schedules, which
 |---|---|
 | Win + 1 | open or hide the finder |
 | type anywhere | search (the box always has focus) |
-| Up, Down, PgUp, PgDn, Home, End | move through results |
+| Up, Down, PgUp, PgDn | move through results |
+| Ctrl + Home, Ctrl + End | first or last result |
+| Home, End | start or end of the search text (with Shift: select to there) |
 | Tab, Shift + Tab | next or previous column (when a column is expanded, it opens that column) |
 | Ctrl + 1, 2, 3 | go to Local, Network, Notes |
 | Enter | open the file, open a folder in Explorer, or copy the note |

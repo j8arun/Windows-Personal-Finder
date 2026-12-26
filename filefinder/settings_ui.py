@@ -379,6 +379,9 @@ class SettingsDialog(QDialog):
         form.addRow("Week number", self.week_badge)
         lay.addLayout(form)
         lay.addWidget(self._hint("Turn a column off to hide it; the others share the space. At least one column stays on."))
+        lay.addWidget(self._hint("Window size is the finder's own size, without its shadow. It can't get narrower than the search row "
+                                 "and filters need: about 650 px with 11 pt text, a little more with larger text. A smaller width "
+                                 "opens at that narrowest size."))
         lay.addStretch(1)
 
     # ---- search and dates

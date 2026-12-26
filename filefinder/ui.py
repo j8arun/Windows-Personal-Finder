@@ -986,9 +986,11 @@ class FinderWindow(QWidget):
             self.step_row(1 if k == Qt.Key_Down else -1); return True
         if k in (Qt.Key_PageDown, Qt.Key_PageUp):
             self.step_row(8 if k == Qt.Key_PageDown else -8); return True
-        if k == Qt.Key_Home and not shift:
+        # Home and End (and Shift + Home/End) belong to the search box, like any text field.
+        # Ctrl + Home and Ctrl + End jump to the first and last result.
+        if k == Qt.Key_Home and ctrl and not shift:
             self.move_to(0); return True
-        if k == Qt.Key_End and not shift:
+        if k == Qt.Key_End and ctrl and not shift:
             self.move_to(-1); return True
         if ctrl and k == Qt.Key_Comma:
             self.settings_requested.emit(); return True
